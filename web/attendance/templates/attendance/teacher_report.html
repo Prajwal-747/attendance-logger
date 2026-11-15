@@ -15,166 +15,452 @@
     </p>
 </section>
 
+<!-- Report tabs -->
 <section class="panel">
     <div class="section-heading">
         <div>
-            <h3>Filter Report</h3>
-            <p class="text-muted">Choose a date range for attendance statistics.</p>
+            <h3>Attendance Reports</h3>
+            <p class="text-muted">
+                View daily attendance or student-wise classroom performance.
+            </p>
         </div>
     </div>
 
-    <form method="get" class="form-inline">
-        <div class="form-field">
-            <label for="start_date">From</label>
-            <input
-                type="date"
-                name="start_date"
-                id="start_date"
-                value="{{ start_date|date:'Y-m-d' }}"
-            >
-        </div>
-
-        <div class="form-field">
-            <label for="end_date">To</label>
-            <input
-                type="date"
-                name="end_date"
-                id="end_date"
-                value="{{ end_date|date:'Y-m-d' }}"
-            >
-        </div>
-
-        <button type="submit" class="button button-primary">
-            Generate Report
+    <div class="report-tabs">
+        <button
+            type="button"
+            class="button button-primary report-tab active"
+            data-tab="daily"
+        >
+            Daily Report
         </button>
-    </form>
-</section>
 
-<section class="content-section">
-    <div class="section-heading">
-        <div>
-            <h3>Teaching Overview</h3>
-            <p class="text-muted">Summary of your teaching and attendance records.</p>
-        </div>
-    </div>
-
-    <div class="report-summary-grid">
-        <div class="report-stat">
-            <span>Assigned Subjects</span>
-            <strong>{{ assignments.count }}</strong>
-        </div>
-
-        <div class="report-stat">
-            <span>Total Sessions</span>
-            <strong>{{ total_sessions }}</strong>
-        </div>
-
-        <div class="report-stat">
-            <span>Total Records</span>
-            <strong>{{ total }}</strong>
-        </div>
-
-        <div class="report-stat stat-present">
-            <span>Present</span>
-            <strong>{{ present }}</strong>
-        </div>
-
-        <div class="report-stat stat-absent">
-            <span>Absent</span>
-            <strong>{{ absent }}</strong>
-        </div>
-
-        <div class="report-stat stat-percentage">
-            <span>Attendance</span>
-            <strong>{{ percentage }}%</strong>
-        </div>
+        <button
+            type="button"
+            class="button button-secondary report-tab"
+            data-tab="classroom"
+        >
+            Classroom Report
+        </button>
     </div>
 </section>
 
-<section class="panel">
-    <div class="section-heading">
-        <div>
-            <h3>Assigned Classrooms and Subjects</h3>
-            <p class="text-muted">Your current teaching assignments.</p>
-        </div>
-    </div>
+<!-- DAILY REPORT -->
+<div id="daily-report" class="report-tab-content">
 
-    {% if assignments %}
-        <div class="table-wrapper">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Classroom</th>
-                        <th>Subject</th>
-                    </tr>
-                </thead>
-
-                <tbody>
-                    {% for assignment in assignments %}
-                        <tr>
-                            <td>{{ assignment.classroom.name }}</td>
-                            <td>{{ assignment.subject.name }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+    <section class="panel">
+        <div class="section-heading">
+            <div>
+                <h3>Daily Attendance Report</h3>
+                <p class="text-muted">
+                    View the classes conducted and students absent on a particular date.
+                </p>
+            </div>
         </div>
+
+        <form method="get" class="form-inline">
+            <div class="form-field">
+                <label for="daily_date">Select Date</label>
+                <input
+                    type="date"
+                    name="daily_date"
+                    id="daily_date"
+                    value="{{ daily_date|date:'Y-m-d' }}"
+                    required
+                >
+            </div>
+
+            <button type="submit" class="button button-primary">
+                Generate Report
+            </button>
+        </form>
+    </section>
+
+    {% if daily_reports %}
+        {% for report in daily_reports %}
+            <section class="panel">
+                <div class="section-heading">
+                    <div>
+                        <h3>{{ report.classroom.name }}</h3>
+                        <p class="text-muted">
+                            {{ report.subject.name }} · Period {{ report.period }}
+                        </p>
+                    </div>
+                    <span class="count-badge">
+                        {{ report.total }} students
+                    </span>
+                </div>
+
+                <div class="report-summary-grid">
+                    <div class="report-stat">
+                        <span>Total</span>
+                        <strong>{{ report.total }}</strong>
+                    </div>
+
+                    <div class="report-stat stat-present">
+                        <span>Present</span>
+                        <strong>{{ report.present }}</strong>
+                    </div>
+
+                    <div class="report-stat stat-absent">
+                        <span>Absent</span>
+                        <strong>{{ report.absent }}</strong>
+                    </div>
+                </div>
+
+                <div class="content-section">
+                    <h4>Absent Students</h4>
+
+                    {% if report.absentees %}
+                        <div class="table-wrapper">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Roll Number</th>
+                                        <th>Student Name</th>
+                                    </tr>
+                                </thead>
+
+                                <tbody>
+                                    {% for student in report.absentees %}
+                                        <tr>
+                                            <td>{{ student.roll_no }}</td>
+                                            <td>{{ student.name }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="empty-state">
+                            <p>No students were absent in this session.</p>
+                        </div>
+                    {% endif %}
+                </div>
+            </section>
+        {% endfor %}
     {% else %}
-        <div class="empty-state">
-            <h3>No assignments</h3>
-            <p class="text-muted">No subjects have been assigned to this teacher.</p>
-        </div>
+        <section class="panel">
+            <div class="empty-state">
+                <h3>No attendance sessions found</h3>
+                <p class="text-muted">
+                    There are no recorded classes for the selected date.
+                </p>
+            </div>
+        </section>
     {% endif %}
-</section>
 
-<section class="panel">
-    <div class="section-heading">
-        <div>
-            <h3>Classroom and Subject Breakdown</h3>
-            <p class="text-muted">
-                Attendance statistics for each subject you teach.
-            </p>
+</div>
+
+<!-- CLASSROOM REPORT -->
+
+<div id="classroom-report" class="report-tab-content" hidden>
+
+    <section class="panel">
+        <div class="section-heading">
+            <div>
+                <h3>Classroom Attendance Report</h3>
+                <p class="text-muted">
+                    Compare attendance percentages for every student, subject-wise.
+                </p>
+            </div>
         </div>
 
-        <span class="count-badge">{{ subject_reports|length }} entries</span>
-    </div>
+        <form method="get" class="classroom-report-form">
 
-    {% if subject_reports %}
-        <div class="table-wrapper">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Classroom</th>
-                        <th>Subject</th>
-                        <th>Total Records</th>
-                        <th>Present</th>
-                        <th>Absent</th>
-                        <th>Attendance</th>
-                    </tr>
-                </thead>
+            <div class="form-field">
+                <label for="classroom_id">Classroom</label>
 
-                <tbody>
-                    {% for report in subject_reports %}
-                        <tr>
-                            <td>{{ report.classroom }}</td>
-                            <td>{{ report.subject }}</td>
-                            <td>{{ report.total }}</td>
-                            <td>{{ report.present }}</td>
-                            <td>{{ report.absent }}</td>
-                            <td><strong>{{ report.percentage }}%</strong></td>
-                        </tr>
+                <select name="classroom_id" id="classroom_id" required>
+                    {% for classroom in classrooms %}
+                        <option
+                            value="{{ classroom.id }}"
+                            {% if selected_classroom.id == classroom.id %}selected{% endif %}
+                        >
+                            {{ classroom.name }}
+                        </option>
                     {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    {% else %}
-        <div class="empty-state">
-            <h3>No attendance records</h3>
-            <p class="text-muted">
-                Subject statistics will appear after attendance is recorded.
-            </p>
-        </div>
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label>Select Subjects</label>
+
+                <div class="subject-checkbox-list">
+                    {% for subject in available_subjects %}
+                        <label class="subject-checkbox">
+                            <input
+                                type="checkbox"
+                                name="subject_ids"
+                                value="{{ subject.id }}"
+                                {% if subject in selected_subjects %}checked{% endif %}
+                            >
+                            {{ subject.name }}
+                            {% if subject.is_lab %}
+                                <span class="text-muted">(Lab)</span>
+                            {% endif %}
+                        </label>
+                    {% empty %}
+                        <p class="text-muted">No assigned subjects.</p>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="date-range-fields">
+                <div class="form-field">
+                    <label for="start_date">From</label>
+                    <input
+                        type="date"
+                        name="start_date"
+                        id="start_date"
+                        value="{{ start_date|date:'Y-m-d' }}"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label for="end_date">To</label>
+                    <input
+                        type="date"
+                        name="end_date"
+                        id="end_date"
+                        value="{{ end_date|date:'Y-m-d' }}"
+                    >
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="button button-primary">
+                    Generate Report
+                </button>
+            </div>
+
+        </form>
+    </section>
+
+    {% if selected_classroom %}
+        <section class="panel">
+
+            <div class="section-heading">
+                <div>
+                    <h3>{{ selected_classroom.name }}</h3>
+                    <p class="text-muted">
+                        Subject-wise student attendance
+                    </p>
+                </div>
+
+                <span class="count-badge">
+                    {{ total_classroom_sessions }} sessions across selected subjects
+                </span>
+            </div>
+
+            {% if subject_classroom_reports %}
+
+                {% for report in subject_classroom_reports %}
+                    <div class="content-section">
+
+                        <div class="section-heading">
+                            <div>
+                                <h4>
+                                    {{ report.subject.name }}
+                                    {% if report.subject.is_lab %}
+                                        (Lab)
+                                    {% endif %}
+                                </h4>
+
+                                <p class="text-muted">
+                                    {{ report.total_sessions }} sessions
+                                </p>
+                            </div>
+                        </div>
+
+                        {% if report.student_reports %}
+                            <div class="table-wrapper">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Roll No.</th>
+                                            <th>Student</th>
+                                            <th>Present</th>
+                                            <th>Absent</th>
+                                            <th>Total Sessions</th>
+                                            <th>Attendance</th>
+                                        </tr>
+                                    </thead>
+
+                                    <tbody>
+                                        {% for student_report in report.student_reports %}
+                                            <tr>
+                                                <td>{{ student_report.student.roll_no }}</td>
+                                                <td>{{ student_report.student.name }}</td>
+                                                <td>{{ student_report.present }}</td>
+                                                <td>{{ student_report.absent }}</td>
+                                                <td>{{ student_report.total }}</td>
+                                                <td>
+                                                    <strong {% if student_report.percentage < 75 %}class="text-danger"{% endif %}>
+                                                        {{ student_report.percentage }}%
+                                                    </strong>
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {% else %}
+                            <div class="empty-state">
+                                <p>No students found.</p>
+                            </div>
+                        {% endif %}
+
+                    </div>
+                {% endfor %}
+
+            {% else %}
+                <div class="empty-state">
+                    <h3>No subjects selected</h3>
+                    <p class="text-muted">
+                        Select at least one subject to generate the report.
+                    </p>
+                </div>
+            {% endif %}
+
+        </section>
     {% endif %}
-</section>
+
+</div>
+
+
+<style>
+    .report-tabs {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .report-tab-content {
+        margin-top: 20px;
+    }
+
+    .report-tab-content[hidden] {
+        display: none;
+    }
+
+    .report-tab.active {
+        opacity: 1;
+    }
+
+    .text-danger {
+        color: #dc2626;
+    }
+
+.classroom-report-form {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+}
+
+.classroom-report-form .form-field {
+    width: 100%;
+}
+
+.subject-checkbox-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--border-color, #ddd);
+    border-radius: 8px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.subject-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+}
+
+.subject-checkbox input {
+    width: auto;
+    margin: 0;
+}
+
+.date-range-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    width: 100%;
+}
+
+.date-range-fields .form-field {
+    min-width: 0;
+}
+
+.date-range-fields input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.form-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+@media (max-width: 600px) {
+    .subject-checkbox-list {
+        grid-template-columns: 1fr;
+    }
+
+    .date-range-fields {
+        grid-template-columns: 1fr;
+    }
+
+    .form-actions button {
+        width: 100%;
+    }
+}
+
+</style>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const tabs = document.querySelectorAll(".report-tab");
+        const dailyReport = document.getElementById("daily-report");
+        const classroomReport = document.getElementById("classroom-report");
+
+        function activateTab(tabName) {
+            dailyReport.hidden = tabName !== "daily";
+            classroomReport.hidden = tabName !== "classroom";
+
+            tabs.forEach(function (tab) {
+                const active = tab.dataset.tab === tabName;
+
+                tab.classList.toggle("active", active);
+                tab.classList.toggle("button-primary", active);
+                tab.classList.toggle("button-secondary", !active);
+            });
+        }
+
+        tabs.forEach(function (tab) {
+            tab.addEventListener("click", function () {
+                activateTab(tab.dataset.tab);
+            });
+        });
+
+        // Preserve the selected tab after submitting its filter.
+        const params = new URLSearchParams(window.location.search);
+
+        if (
+            params.has("classroom_id") ||
+            params.has("subject_id") ||
+            params.has("start_date") ||
+            params.has("end_date")
+        ) {
+            activateTab("classroom");
+        } else {
+            activateTab("daily");
+        }
+    });
+</script>
 
 {% endblock %}

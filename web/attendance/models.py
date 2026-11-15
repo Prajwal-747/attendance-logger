@@ -1,6 +1,6 @@
-from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
+from django.db import models
 
 
 class User(AbstractUser):
@@ -95,7 +95,6 @@ class TimetableEntry(models.Model):
         WEDNESDAY = "WED", "Wednesday"
         THURSDAY = "THU", "Thursday"
         FRIDAY = "FRI", "Friday"
-        SATURDAY = "SAT", "Saturday"
 
     assignment = models.ForeignKey(
         SubjectAssignment,
@@ -197,11 +196,28 @@ class AttendanceSession(models.Model):
             return
 
         expected_weekday = self.timetable_entry.weekday
-        actual_weekday = self.class_date.strftime("%a").upper()
+
+        if self.class_date.weekday() == 5:
+            calendar_day = AcademicCalendarDay.objects.filter(
+                date=self.class_date
+            ).first()
+
+            if (
+                not calendar_day
+                or calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY
+            ):
+                raise ValidationError(
+                    "Saturday is a holiday unless configured as a working day."
+                )
+
+            actual_weekday = calendar_day.timetable_weekday
+
+        else:
+            actual_weekday = self.class_date.strftime("%a").upper()
 
         if expected_weekday != actual_weekday:
             raise ValidationError(
-                "The selected date does not match the scheduled weekday."
+                "The selected date does not match the scheduled timetable weekday."
             )
 
     def __str__(self):
@@ -293,6 +309,9 @@ class AcademicCalendarDay(models.Model):
     class TimetableWeekday(models.TextChoices):
         MONDAY = "MON", "Monday Timetable"
         TUESDAY = "TUE", "Tuesday Timetable"
+        WEDNESDAY = "WED", "Wednesday Timetable"
+        THURSDAY = "THU", "Thursday Timetable"
+        FRIDAY = "FRI", "Friday Timetable"
 
     date = models.DateField(unique=True)
     day_type = models.CharField(

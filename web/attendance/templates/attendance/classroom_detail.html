@@ -97,21 +97,21 @@
 </section>
 
 <!-- Timetable -->
-{% if can_manage %}
-    <section class="panel">
-        <div class="section-heading">
-            <div>
-                <h3>Timetable</h3>
-                <p class="text-muted">View and manage scheduled periods.</p>
-            </div>
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Timetable</h3>
+            <p class="text-muted">
+                View the scheduled periods for this classroom.
+            </p>
         </div>
+    </div>
 
-        <a href="{% url 'manage_timetable' classroom.id %}"
-           class="button button-primary">
-            Manage Timetable
-        </a>
-    </section>
-{% endif %}
+    <a href="{% url 'manage_timetable' classroom.id %}"
+       class="button button-primary">
+        View Timetable
+    </a>
+</section>
 
 <!-- Reports -->
 {% if can_manage %}

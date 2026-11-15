@@ -1,25 +1,27 @@
+import secrets
+import string
+from datetime import date, datetime, time, timedelta
+
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import render, redirect, get_object_or_404
-from django.db.models import Q, Count
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+
 from .models import (
-    User,
+    AcademicCalendarDay,
+    Attendance,
+    AttendanceSession,
     Classroom,
+    Student,
     Subject,
     SubjectAssignment,
     TimetableEntry,
-    AttendanceSession,
-    Student,
-    Attendance,
-    AcademicCalendarDay,
+    User,
 )
-import secrets
-import string
-from django.contrib import messages
-from datetime import date, datetime, time, timedelta
-from django.utils import timezone
-from django.db import transaction
-from django.urls import reverse
-from django.core.exceptions import ValidationError
 
 # Period start and end times
 PERIOD_TIMES = {
@@ -47,29 +49,22 @@ def get_effective_timetable_weekday(class_date):
     """
     Returns the timetable weekday applicable to a date.
 
-    Odd Saturdays are holidays.
-    Even Saturdays require an AcademicCalendarDay configuration.
+    Saturdays are holidays unless explicitly configured
+    as working days in the academic calendar.
     """
 
     if class_date.weekday() != 5:
         return WEEKDAY_CODES[class_date.weekday()]
 
-    saturday_number = ((class_date.day - 1) // 7) + 1
-
     calendar_day = AcademicCalendarDay.objects.filter(date=class_date).first()
 
-    if calendar_day:
-        if calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY:
-            return None
-
-        return calendar_day.timetable_weekday
-
-    # First, third and fifth Saturdays are holidays.
-    if saturday_number % 2 == 1:
+    if not calendar_day:
         return None
 
-    # Working Saturday, but its timetable must be configured.
-    return None
+    if calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY:
+        return None
+
+    return calendar_day.timetable_weekday
 
 
 def get_class_datetimes(timetable_entry, class_date):
@@ -307,19 +302,25 @@ def manage_timetable(request, classroom_id):
         id=classroom_id,
     )
 
-    if not can_manage_classroom(request.user, classroom):
-        messages.error(
-            request,
-            "You don't have permission to manage this timetable.",
-        )
-        return redirect("classroom_detail", classroom_id=classroom.id)
+    can_manage = can_manage_classroom(request.user, classroom)
 
     assignments = classroom.subject_assignments.select_related(
         "subject",
         "teacher",
     ).order_by("subject__name")
 
+    # Only admins and the class teacher can make changes.
     if request.method == "POST":
+        if not can_manage:
+            messages.error(
+                request,
+                "You only have permission to view this timetable.",
+            )
+            return redirect(
+                "manage_timetable",
+                classroom_id=classroom.id,
+            )
+
         assignment_id = request.POST.get("assignment")
         weekday = request.POST.get("weekday")
         period = request.POST.get("period")
@@ -336,7 +337,10 @@ def manage_timetable(request, classroom_id):
             or not 1 <= int(period) <= 6
         ):
             messages.error(request, "Please enter valid timetable details.")
-            return redirect("manage_timetable", classroom_id=classroom.id)
+            return redirect(
+                "manage_timetable",
+                classroom_id=classroom.id,
+            )
 
         entry = TimetableEntry(
             assignment=assignment,
@@ -347,18 +351,59 @@ def manage_timetable(request, classroom_id):
         try:
             entry.full_clean()
             entry.save()
-            messages.success(request, "Timetable period added successfully.")
+            messages.success(
+                request,
+                "Timetable period added successfully.",
+            )
 
         except ValidationError as error:
             messages.error(request, error.messages[0])
 
-        return redirect("manage_timetable", classroom_id=classroom.id)
+        return redirect(
+            "manage_timetable",
+            classroom_id=classroom.id,
+        )
 
     timetable_entries = (
         TimetableEntry.objects.filter(assignment__classroom=classroom)
         .select_related("assignment__subject", "assignment__teacher")
         .order_by("weekday", "period")
     )
+
+    # Build a Monday-Friday timetable grid.
+    weekday_codes = [choice[0] for choice in TimetableEntry.Weekday.choices]
+
+    grid = {
+        weekday: {period: None for period in range(1, 7)} for weekday in weekday_codes
+    }
+
+    for entry in timetable_entries:
+        grid[entry.weekday][entry.period] = {
+            "entry": entry,
+            "is_continuation": False,
+        }
+
+        # Lab periods occupy two consecutive periods.
+        if entry.assignment.subject.is_lab and entry.period < 6:
+            grid[entry.weekday][entry.period + 1] = {
+                "entry": entry,
+                "is_continuation": True,
+            }
+
+    timetable_grid = []
+
+    for period in range(1, 7):
+        cells = []
+
+        for weekday in weekday_codes:
+            cells.append(grid[weekday][period])
+
+        timetable_grid.append(
+            {
+                "period": period,
+                "cells": cells,
+            }
+        )
 
     return render(
         request,
@@ -369,6 +414,8 @@ def manage_timetable(request, classroom_id):
             "timetable_entries": timetable_entries,
             "weekdays": TimetableEntry.Weekday.choices,
             "periods": range(1, 7),
+            "timetable_grid": timetable_grid,
+            "can_manage": can_manage,
         },
     )
 
@@ -968,13 +1015,20 @@ def teacher_report(request, teacher_id):
         role=User.Role.TEACHER,
     )
 
+    # Determine which assignments the requester is allowed to see.
     if request.user.role == User.Role.ADMIN:
         assignments = SubjectAssignment.objects.filter(teacher=teacher)
 
     elif request.user.role == User.Role.TEACHER:
         if request.user.id == teacher.id:
-            assignments = SubjectAssignment.objects.filter(teacher=teacher)
+            # A teacher sees their own subjects and all subjects
+            # in classrooms where they are the class teacher.
+            assignments = SubjectAssignment.objects.filter(
+                Q(teacher=teacher) | Q(classroom__class_teacher=request.user)
+            )
         else:
+            # A class teacher can inspect another teacher's assignments
+            # only within their own classroom(s).
             assignments = SubjectAssignment.objects.filter(
                 teacher=teacher,
                 classroom__class_teacher=request.user,
@@ -993,23 +1047,42 @@ def teacher_report(request, teacher_id):
     assignments = assignments.select_related(
         "classroom",
         "subject",
+        "teacher",
     )
 
-    sessions = AttendanceSession.objects.filter(
-        timetable_entry__assignment__in=assignments
+    assignment_list = list(assignments)
+
+    # Build the classroom choices from permitted assignments only.
+    classrooms_by_id = {}
+
+    for assignment in assignment_list:
+        classrooms_by_id[assignment.classroom_id] = assignment.classroom
+
+    classrooms = sorted(
+        classrooms_by_id.values(),
+        key=lambda classroom: classroom.name,
     )
 
-    start_date = request.GET.get("start_date", "").strip()
-    end_date = request.GET.get("end_date", "").strip()
+    # Validate the daily report date.
+    daily_date_value = request.GET.get("daily_date", "").strip()
 
     try:
-        if start_date:
-            start_date = date.fromisoformat(start_date)
-            sessions = sessions.filter(class_date__gte=start_date)
+        daily_date = (
+            date.fromisoformat(daily_date_value)
+            if daily_date_value
+            else timezone.localdate()
+        )
+    except (ValueError, TypeError):
+        messages.error(request, "Please select a valid daily report date.")
+        return redirect("teacher_report", teacher_id=teacher.id)
 
-        if end_date:
-            end_date = date.fromisoformat(end_date)
-            sessions = sessions.filter(class_date__lte=end_date)
+    # Validate the classroom report date range.
+    start_date_value = request.GET.get("start_date", "").strip()
+    end_date_value = request.GET.get("end_date", "").strip()
+
+    try:
+        start_date = date.fromisoformat(start_date_value) if start_date_value else None
+        end_date = date.fromisoformat(end_date_value) if end_date_value else None
 
         if start_date and end_date and start_date > end_date:
             raise ValueError
@@ -1018,7 +1091,212 @@ def teacher_report(request, teacher_id):
         messages.error(request, "Please select a valid date range.")
         return redirect("teacher_report", teacher_id=teacher.id)
 
-    attendance_records = Attendance.objects.filter(session__in=sessions)
+    # ---------------------------------------------------------
+    # DAILY REPORT
+    # ---------------------------------------------------------
+
+    daily_sessions = (
+        AttendanceSession.objects.filter(
+            timetable_entry__assignment__in=assignments,
+            class_date=daily_date,
+        )
+        .select_related(
+            "timetable_entry__assignment__classroom",
+            "timetable_entry__assignment__subject",
+        )
+        .prefetch_related(
+            "attendance_records__student",
+        )
+        .order_by(
+            "timetable_entry__assignment__classroom__name",
+            "timetable_entry__period",
+        )
+    )
+
+    daily_reports = []
+
+    for session in daily_sessions:
+        records = list(session.attendance_records.all())
+
+        present_records = [
+            record for record in records if record.status == Attendance.Status.PRESENT
+        ]
+
+        absent_records = [
+            record for record in records if record.status == Attendance.Status.ABSENT
+        ]
+
+        assignment = session.timetable_entry.assignment
+
+        daily_reports.append(
+            {
+                "session": session,
+                "classroom": assignment.classroom,
+                "subject": assignment.subject,
+                "period": session.timetable_entry.period,
+                "total": len(records),
+                "present": len(present_records),
+                "absent": len(absent_records),
+                "absentees": [
+                    record.student
+                    for record in sorted(
+                        absent_records,
+                        key=lambda record: record.student.roll_no,
+                    )
+                ],
+            }
+        )
+
+    # ---------------------------------------------------------
+    # CLASSROOM REPORT
+    # ---------------------------------------------------------
+
+    selected_classroom_id = request.GET.get("classroom_id", "").strip()
+
+    selected_classroom = None
+
+    if selected_classroom_id.isdigit():
+        selected_classroom = classrooms_by_id.get(int(selected_classroom_id))
+
+    if selected_classroom is None and classrooms:
+        selected_classroom = classrooms[0]
+
+    classroom_assignments = [
+        assignment
+        for assignment in assignment_list
+        if selected_classroom and assignment.classroom_id == selected_classroom.id
+    ]
+
+    # Get subjects available to this teacher in the selected classroom.
+    available_subjects = [assignment.subject for assignment in classroom_assignments]
+
+    # Read multiple selected subject IDs.
+    if "subject_ids" in request.GET:
+        requested_subject_ids = request.GET.getlist("subject_ids")
+        selected_subject_ids = {
+            int(value) for value in requested_subject_ids if value.isdigit()
+        }
+    else:
+        # Select all permitted subjects by default.
+        selected_subject_ids = {subject.id for subject in available_subjects}
+
+    # Restrict selection to subjects the requester is allowed to see.
+    selected_subjects = [
+        subject for subject in available_subjects if subject.id in selected_subject_ids
+    ]
+
+    selected_subject_id_set = {subject.id for subject in selected_subjects}
+
+    report_assignments = [
+        assignment
+        for assignment in classroom_assignments
+        if assignment.subject_id in selected_subject_id_set
+    ]
+
+    subject_classroom_reports = []
+
+    if selected_classroom:
+        students = list(
+            Student.objects.filter(classroom=selected_classroom).order_by("roll_no")
+        )
+
+        for assignment in report_assignments:
+            subject_sessions = AttendanceSession.objects.filter(
+                timetable_entry__assignment=assignment,
+            )
+
+            if start_date:
+                subject_sessions = subject_sessions.filter(class_date__gte=start_date)
+
+            if end_date:
+                subject_sessions = subject_sessions.filter(class_date__lte=end_date)
+
+            total_subject_sessions = subject_sessions.count()
+
+            student_stats = (
+                Attendance.objects.filter(
+                    session__in=subject_sessions,
+                    student__classroom=selected_classroom,
+                )
+                .values("student_id")
+                .annotate(
+                    present_count=Count(
+                        "id",
+                        filter=Q(status=Attendance.Status.PRESENT),
+                    ),
+                )
+            )
+
+            stats_by_student = {
+                item["student_id"]: item["present_count"] for item in student_stats
+            }
+
+            subject_student_reports = []
+
+            for student in students:
+                present_count = stats_by_student.get(student.id, 0)
+
+                absent_count = max(
+                    total_subject_sessions - present_count,
+                    0,
+                )
+
+                percentage = (
+                    round(
+                        present_count / total_subject_sessions * 100,
+                        2,
+                    )
+                    if total_subject_sessions
+                    else 0
+                )
+
+                subject_student_reports.append(
+                    {
+                        "student": student,
+                        "present": present_count,
+                        "absent": absent_count,
+                        "total": total_subject_sessions,
+                        "percentage": percentage,
+                    }
+                )
+
+            subject_student_reports.sort(
+                key=lambda item: (
+                    item["percentage"],
+                    item["student"].roll_no,
+                )
+            )
+
+            subject_classroom_reports.append(
+                {
+                    "subject": assignment.subject,
+                    "total_sessions": total_subject_sessions,
+                    "student_reports": subject_student_reports,
+                }
+            )
+
+    total_classroom_sessions = sum(
+        report["total_sessions"] for report in subject_classroom_reports
+    )
+
+    # ---------------------------------------------------------
+    # EXISTING TEACHER REPORT SUMMARY
+    # Keep these values for compatibility with the current template.
+    # ---------------------------------------------------------
+
+    sessions = AttendanceSession.objects.filter(
+        timetable_entry__assignment__in=assignments,
+    )
+
+    if start_date:
+        sessions = sessions.filter(class_date__gte=start_date)
+
+    if end_date:
+        sessions = sessions.filter(class_date__lte=end_date)
+
+    attendance_records = Attendance.objects.filter(
+        session__in=sessions,
+    )
 
     subject_records = (
         attendance_records.values(
@@ -1076,14 +1354,22 @@ def teacher_report(request, teacher_id):
         "attendance/teacher_report.html",
         {
             "teacher": teacher,
-            "assignments": assignments,
+            "assignments": assignment_list,
+            "classrooms": classrooms,
+            "available_subjects": available_subjects,
+            "selected_classroom": selected_classroom,
+            "daily_date": daily_date,
+            "daily_reports": daily_reports,
+            "start_date": start_date,
+            "end_date": end_date,
             "total_sessions": total_sessions,
             "total": total,
             "present": present,
             "absent": absent,
             "percentage": round(percentage, 2),
-            "start_date": start_date,
-            "end_date": end_date,
             "subject_reports": subject_reports,
+            "selected_subjects": selected_subjects,
+            "subject_classroom_reports": subject_classroom_reports,
+            "total_classroom_sessions": total_classroom_sessions,
         },
     )

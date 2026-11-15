@@ -889,3 +889,24 @@ td {
         padding: 24px 20px;
     }
 }
+
+/* Timetable grid borders */
+.timetable-grid th,
+.timetable-grid td {
+    border-right: 1px solid #dfe3eb;
+    border-bottom: 1px solid #dfe3eb;
+}
+
+.timetable-grid {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.timetable-grid th:first-child,
+.timetable-grid td:first-child {
+    border-left: 1px solid #dfe3eb;
+}
+
+.timetable-grid thead th {
+    border-top: 1px solid #dfe3eb;
+}

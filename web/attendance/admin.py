@@ -2,15 +2,15 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
 from .models import (
-    User,
+    AcademicCalendarDay,
+    Attendance,
+    AttendanceSession,
     Classroom,
+    Student,
     Subject,
     SubjectAssignment,
     TimetableEntry,
-    AttendanceSession,
-    Student,
-    Attendance,
-    AcademicCalendarDay,
+    User,
 )
 
 

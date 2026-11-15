@@ -1,7 +1,7 @@
 
 {% extends "attendance/base.html" %}
 
-{% block title %}Manage Timetable | AttendanceLogger{% endblock %}
+{% block title %}Class Timetable | AttendanceLogger{% endblock %}
 
 {% block content %}
 
@@ -9,15 +9,25 @@
     <a href="{% url 'classroom_detail' classroom.id %}" class="back-link">
         ← Back to Classroom
     </a>
-    <h2>Manage Timetable</h2>
+    <h2>Class Timetable</h2>
     <p class="text-muted">{{ classroom.name }}</p>
 </section>
 
+{% if not can_manage %}
+    <section class="panel">
+        <p class="text-muted">
+            You are viewing this timetable in read-only mode.
+            Only the class teacher or an admin can make changes.
+        </p>
+    </section>
+{% endif %}
+
+{% if can_manage %}
 <section class="panel">
     <div class="section-heading">
         <div>
             <h3>Add Timetable Period</h3>
-            <p class="text-muted">Schedule a subject for a classroom.</p>
+            <p class="text-muted">Schedule a subject for this classroom.</p>
         </div>
     </div>
 
@@ -57,9 +67,7 @@
                 <select name="period" id="period" required>
                     <option value="">Choose period</option>
                     {% for period in periods %}
-                        <option value="{{ period }}">
-                            Period {{ period }}
-                        </option>
+                        <option value="{{ period }}">Period {{ period }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -86,12 +94,15 @@
         </div>
     {% endif %}
 </section>
+{% endif %}
 
 <section class="panel">
     <div class="section-heading">
         <div>
-            <h3>Current Timetable</h3>
-            <p class="text-muted">All scheduled classroom periods.</p>
+            <h3>Weekly Timetable</h3>
+            <p class="text-muted">
+                Your classroom's regular Monday–Friday schedule.
+            </p>
         </div>
         <span class="count-badge">
             {{ timetable_entries|length }} entries
@@ -100,63 +111,83 @@
 
     {% if timetable_entries %}
         <div class="table-wrapper">
-            <table>
+            <table class="timetable-grid">
                 <thead>
                     <tr>
-                        <th>Day</th>
                         <th>Period</th>
-                        <th>Subject</th>
-                        <th>Teacher</th>
-                        <th>Duration</th>
+                        {% for code, name in weekdays %}
+                            <th>{{ name }}</th>
+                        {% endfor %}
                     </tr>
                 </thead>
                 <tbody>
-                    {% for entry in timetable_entries %}
+                    {% for row in timetable_grid %}
                         <tr>
-                            <td>{{ entry.get_weekday_display }}</td>
-                            <td>
-                                {% if entry.assignment.subject.is_lab %}
-                                    Period {{ entry.period }}–{{ entry.period|add:"1" }}
+                            <th>Period {{ row.period }}</th>
+
+                            {% for cell in row.cells %}
+                                {% if cell %}
+                                    {% if not cell.is_continuation %}
+                                        {% if cell.entry.assignment.subject.is_lab %}
+                                            <td rowspan="2">
+                                                <strong>
+                                                    {{ cell.entry.assignment.subject.name }}
+                                                </strong>
+
+                                                <span class="count-badge">Lab</span>
+
+                                                <p class="text-muted">
+                                                    {{ cell.entry.assignment.teacher.get_full_name|default:cell.entry.assignment.teacher.username }}
+                                                </p>
+
+                                                <small class="text-muted">
+                                                    Period {{ cell.entry.period }}–{{ cell.entry.period|add:"1" }}
+                                                </small>
+                                            </td>
+                                        {% else %}
+                                            <td>
+                                                <strong>
+                                                    {{ cell.entry.assignment.subject.name }}
+                                                </strong>
+
+                                                <p class="text-muted">
+                                                    {{ cell.entry.assignment.teacher.get_full_name|default:cell.entry.assignment.teacher.username }}
+                                                </p>
+                                            </td>
+                                        {% endif %}
+                                    {% endif %}
                                 {% else %}
-                                    Period {{ entry.period }}
+                                    <td><span class="text-muted">—</span></td>
                                 {% endif %}
-                            </td>
-                            <td>
-                                {{ entry.assignment.subject.name }}
-                                {% if entry.assignment.subject.is_lab %}
-                                    <span class="count-badge">Lab</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {{ entry.assignment.teacher.get_full_name|default:entry.assignment.teacher.username }}
-                            </td>
-                            <td>
-                                {% if entry.assignment.subject.is_lab %}
-                                    2 hours
-                                {% else %}
-                                    1 hour
-                                {% endif %}
-                            </td>
+                            {% endfor %}
                         </tr>
                     {% endfor %}
                 </tbody>
+
             </table>
         </div>
     {% else %}
         <div class="empty-state">
             <h3>No timetable yet</h3>
-            <p class="text-muted">Add the first scheduled period above.</p>
+            <p class="text-muted">
+                {% if can_manage %}
+                    Add the first scheduled period above.
+                {% else %}
+                    The class teacher hasn't added any timetable periods yet.
+                {% endif %}
+            </p>
         </div>
     {% endif %}
 </section>
 
+{% if can_manage and assignments %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
     const assignmentSelect = document.getElementById("assignment");
     const periodSelect = document.getElementById("period");
     const labNote = document.getElementById("lab-note");
 
-    if (!assignmentSelect || !periodSelect) return;
+    if (!assignmentSelect || !periodSelect || !labNote) return;
 
     function updatePeriods() {
         const selectedOption =
@@ -188,5 +219,6 @@ document.addEventListener("DOMContentLoaded", function () {
     updatePeriods();
 });
 </script>
+{% endif %}
 
 {% endblock %}
