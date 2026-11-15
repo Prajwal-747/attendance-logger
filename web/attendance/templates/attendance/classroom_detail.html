@@ -29,6 +29,21 @@
 
     <div class="info-grid">
         <div class="info-item">
+            <span class="info-label">Section</span>
+            <strong>{{ classroom.name }}</strong>
+        </div>
+
+        <div class="info-item">
+            <span class="info-label">Department</span>
+            <strong>{{ classroom.department }}</strong>
+        </div>
+
+        <div class="info-item">
+            <span class="info-label">Semester</span>
+            <strong>{{ classroom.semester }}</strong>
+        </div>
+
+        <div class="info-item">
             <span class="info-label">Class Teacher</span>
             <strong>
                 {% if classroom.class_teacher %}

@@ -17,6 +17,11 @@
        class="button button-primary">
         My Attendance Report
     </a>
+
+    <a href="{% url 'schedule_extra_class' %}"
+       class="button button-secondary">
+        Schedule Extra Class
+    </a>
 </div>
 
 <section class="panel">
@@ -68,15 +73,26 @@
                             </td>
 
                             <td>
-                                {{ item.entry.assignment.classroom.name }}
+                                {% if item.is_extra_class %}
+                                    {{ item.classroom.name }}
+                                {% else %}
+                                    {{ item.entry.assignment.classroom.name }}
+                                {% endif %}
                             </td>
 
                             <td>
-                                {{ item.entry.assignment.subject.name }}
+                                {% if item.is_extra_class %}
+                                    {{ item.subject.name }}
+                                    <span class="count-badge">Extra Class</span>
+                                {% else %}
+                                    {{ item.entry.assignment.subject.name }}
+                                {% endif %}
                             </td>
 
                             <td>
-                                {% if item.is_current %}
+                                {% if item.is_cancelled %}
+                                    <strong>Cancelled</strong>
+                                {% elif item.is_current %}
                                     <strong>Ongoing</strong>
                                 {% elif item.is_next %}
                                     <strong>Next class</strong>
@@ -89,12 +105,19 @@
                                 {% endif %}
                             </td>
 
+                            
                             <td>
                                 <div class="table-actions">
                                     {% if item.show_mark %}
-                                        <a href="{% url 'mark_attendance' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
-                                            Mark Attendance
-                                        </a>
+                                        {% if item.is_extra_class %}
+                                            <a href="{% url 'extra_class_attendance' item.extra_class.id %}">
+                                                Mark Attendance
+                                            </a>
+                                        {% else %}
+                                            <a href="{% url 'mark_attendance' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
+                                                Mark Attendance
+                                            </a>
+                                        {% endif %}
                                     {% endif %}
 
                                     {% if item.show_report %}
@@ -102,8 +125,23 @@
                                             View Report
                                         </a>
                                     {% endif %}
+
+                                    {% if not item.is_extra_class and item.status == "upcoming" and not item.is_cancelled %}
+                                        <form method="post"
+                                            action="{% url 'cancel_class' item.entry.id %}"
+                                            onsubmit="return confirm('Cancel this class?');">
+                                            {% csrf_token %}
+                                            <input type="hidden"
+                                                name="class_date"
+                                                value="{{ item.class_date|date:'Y-m-d' }}">
+                                            <button type="submit" class="button button-danger">
+                                                Cancel Class
+                                            </button>
+                                        </form>
+                                    {% endif %}
                                 </div>
                             </td>
+
                         </tr>
                     {% endfor %}
                 </tbody>

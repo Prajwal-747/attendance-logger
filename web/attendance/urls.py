@@ -38,6 +38,11 @@ urlpatterns = [
         name="mark_attendance",
     ),
     path(
+        "extra-class/<int:extra_class_id>/attendance/",
+        views.mark_attendance,
+        name="extra_class_attendance",
+    ),
+    path(
         "timetable/<int:timetable_entry_id>/report/",
         views.daily_report,
         name="daily_report",
@@ -76,5 +81,26 @@ urlpatterns = [
         "teacher/<int:teacher_id>/report/",
         views.teacher_report,
         name="teacher_report",
+    ),
+    path(
+        "teacher/<int:teacher_id>/report/download-excel/",
+        views.download_classroom_report_excel,
+        name="download_classroom_report_excel",
+    ),
+    path(
+        "teacher/<int:teacher_id>/report/email/",
+        views.email_classroom_report,
+        name="email_classroom_report",
+    ),
+    path("settings/", views.settings_view, name="settings"),
+    path(
+        "timetable/<int:timetable_entry_id>/cancel/",
+        views.cancel_class,
+        name="cancel_class",
+    ),
+    path(
+        "extra-class/schedule/",
+        views.schedule_extra_class,
+        name="schedule_extra_class",
     ),
 ]

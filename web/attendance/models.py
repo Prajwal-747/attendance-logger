@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
@@ -9,8 +10,24 @@ class User(AbstractUser):
         TEACHER = "TEACHER", "Teacher"
         STUDENT = "STUDENT", "Student"
 
+    class AttendanceMode(models.TextChoices):
+        ABSENT_ROLL_NUMBERS = "ABSENT_ROLL", "Absent Roll Numbers"
+        INDIVIDUAL = "INDIVIDUAL", "Individual Present/Absent"
+
     email = models.EmailField(unique=True)
-    role = models.CharField(max_length=10, choices=Role.choices, default=Role.STUDENT)
+
+    role = models.CharField(
+        max_length=10,
+        choices=Role.choices,
+        default=Role.STUDENT,
+    )
+
+    attendance_mode = models.CharField(
+        max_length=20,
+        choices=AttendanceMode.choices,
+        default=AttendanceMode.ABSENT_ROLL_NUMBERS,
+    )
+
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
 
@@ -18,6 +35,19 @@ class User(AbstractUser):
 class Classroom(models.Model):
     name = models.CharField(max_length=100)
     code = models.CharField(max_length=12, unique=True)
+
+    department = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+
+    semester = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+    )
+
     class_teacher = models.ForeignKey(
         User,
         on_delete=models.PROTECT,
@@ -26,6 +56,7 @@ class Classroom(models.Model):
         null=True,
         blank=True,
     )
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     def clean(self):
@@ -172,19 +203,26 @@ class TimetableEntry(models.Model):
         )
 
 
-class AttendanceSession(models.Model):
+class ClassCancellation(models.Model):
     timetable_entry = models.ForeignKey(
         TimetableEntry,
         on_delete=models.PROTECT,
-        related_name="sessions",
+        related_name="cancellations",
     )
     class_date = models.DateField()
+    cancelled_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="class_cancellations",
+    )
+    reason = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=("timetable_entry", "class_date"),
-                name="unique_session_per_timetable_date",
+                name="unique_class_cancellation_per_date",
             )
         ]
         ordering = ["-class_date"]
@@ -192,36 +230,278 @@ class AttendanceSession(models.Model):
     def clean(self):
         super().clean()
 
-        if not self.timetable_entry_id or not self.class_date:
+        if (
+            not self.timetable_entry_id
+            or not self.class_date
+            or not self.cancelled_by_id
+        ):
             return
 
-        expected_weekday = self.timetable_entry.weekday
+        # Only the teacher assigned to this class or an admin
+        # should be able to cancel it.
+        if (
+            self.cancelled_by.role != User.Role.ADMIN
+            and self.cancelled_by_id != self.timetable_entry.assignment.teacher_id
+        ):
+            raise ValidationError(
+                "Only the assigned teacher or an admin can cancel this class."
+            )
 
-        if self.class_date.weekday() == 5:
-            calendar_day = AcademicCalendarDay.objects.filter(
-                date=self.class_date
-            ).first()
+        # A class cannot be cancelled on a date that doesn't
+        # match its timetable weekday.
+        effective_weekday = get_effective_timetable_weekday(self.class_date)
+        if self.class_date.weekday() == 6:
+            raise ValidationError("Sundays are holidays.")
 
-            if (
-                not calendar_day
-                or calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY
-            ):
-                raise ValidationError(
-                    "Saturday is a holiday unless configured as a working day."
-                )
-
-            actual_weekday = calendar_day.timetable_weekday
-
-        else:
-            actual_weekday = self.class_date.strftime("%a").upper()
-
-        if expected_weekday != actual_weekday:
+        if effective_weekday != self.timetable_entry.weekday:
             raise ValidationError(
                 "The selected date does not match the scheduled timetable weekday."
             )
 
+        # Do not allow cancellation after attendance is submitted.
+        if AttendanceSession.objects.filter(
+            timetable_entry=self.timetable_entry,
+            class_date=self.class_date,
+        ).exists():
+            raise ValidationError(
+                "This class already has an attendance session and cannot be cancelled."
+            )
+
     def __str__(self):
-        return f"{self.timetable_entry.assignment.subject} - " f"{self.class_date}"
+        return f"Cancelled: {self.timetable_entry} - {self.class_date}"
+
+
+class ExtraClass(models.Model):
+    classroom = models.ForeignKey(
+        Classroom,
+        on_delete=models.PROTECT,
+        related_name="extra_classes",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.PROTECT,
+        related_name="extra_classes",
+    )
+    teacher = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="conducted_extra_classes",
+        limit_choices_to={"role": User.Role.TEACHER},
+    )
+    class_date = models.DateField()
+    period = models.PositiveSmallIntegerField()
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="created_extra_classes",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(period__gte=1) & models.Q(period__lte=6),
+                name="valid_extra_class_period",
+            ),
+        ]
+        ordering = ["-class_date", "period"]
+
+    def get_occupied_periods(self):
+        periods = {self.period}
+
+        if self.subject.is_lab:
+            periods.add(self.period + 1)
+
+        return periods
+
+    def clean(self):
+        super().clean()
+
+        if not self.classroom_id or not self.subject_id or not self.teacher_id:
+            return
+
+        if not self.class_date:
+            return
+
+        if self.period < 1 or self.period > 6:
+            raise ValidationError({"period": "Period must be between 1 and 6."})
+
+        # The subject must belong to the target classroom.
+        if not SubjectAssignment.objects.filter(
+            classroom_id=self.classroom_id,
+            subject_id=self.subject_id,
+        ).exists():
+            raise ValidationError(
+                "This subject is not assigned to the selected classroom."
+            )
+
+        # The conducting teacher must teach this subject somewhere.
+        if not SubjectAssignment.objects.filter(
+            teacher_id=self.teacher_id,
+            subject_id=self.subject_id,
+        ).exists():
+            raise ValidationError(
+                "The conducting teacher must be assigned to teach this subject."
+            )
+
+        # Validate the date.
+        if self.class_date.weekday() == 6:
+            raise ValidationError("Extra classes cannot be scheduled on Sundays.")
+
+        effective_weekday = get_effective_timetable_weekday(self.class_date)
+
+        if effective_weekday is None:
+            raise ValidationError("Extra classes cannot be scheduled on holidays.")
+
+        # Labs can only start in periods 1, 3 or 5.
+        if self.subject.is_lab and self.period not in (1, 3, 5):
+            raise ValidationError(
+                {"period": "Labs can only start in periods 1, 3 or 5."}
+            )
+
+        # Determine all occupied periods.
+        current_periods = self.get_occupied_periods()
+
+        if max(current_periods) > 6:
+            raise ValidationError(
+                {"period": "This class extends beyond the last timetable period."}
+            )
+
+        # Check regular timetable entries.
+        regular_entries = TimetableEntry.objects.filter(
+            weekday=effective_weekday
+        ).select_related("assignment__subject", "assignment__classroom")
+
+        for entry in regular_entries:
+
+            # A cancelled class frees its slot for this date.
+            is_cancelled = ClassCancellation.objects.filter(
+                timetable_entry=entry,
+                class_date=self.class_date,
+            ).exists()
+
+            if is_cancelled:
+                continue
+
+            if not current_periods.intersection(entry.get_occupied_periods()):
+                continue
+
+            if entry.assignment.teacher_id == self.teacher_id:
+                raise ValidationError(
+                    "This teacher already has a regular class during this period."
+                )
+
+            if entry.assignment.classroom_id == self.classroom_id:
+                raise ValidationError(
+                    "This classroom already has a regular class during this period."
+                )
+
+        # Check other extra classes on the same date.
+        existing_extra_classes = (
+            ExtraClass.objects.filter(class_date=self.class_date)
+            .exclude(pk=self.pk)
+            .select_related("subject")
+        )
+
+        for extra_class in existing_extra_classes:
+
+            if not current_periods.intersection(extra_class.get_occupied_periods()):
+                continue
+
+            if extra_class.teacher_id == self.teacher_id:
+                raise ValidationError(
+                    "This teacher already has another extra class during this period."
+                )
+
+            if extra_class.classroom_id == self.classroom_id:
+                raise ValidationError(
+                    "This classroom already has another extra class during this period."
+                )
+
+    def __str__(self):
+        return (
+            f"{self.subject} - {self.classroom} - "
+            f"{self.class_date} - Period {self.period}"
+        )
+
+
+class AttendanceSession(models.Model):
+    timetable_entry = models.ForeignKey(
+        TimetableEntry,
+        on_delete=models.PROTECT,
+        related_name="sessions",
+        null=True,
+        blank=True,
+    )
+    extra_class = models.OneToOneField(
+        ExtraClass,
+        on_delete=models.PROTECT,
+        related_name="attendance_session",
+        null=True,
+        blank=True,
+    )
+    class_date = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(timetable_entry__isnull=False, extra_class__isnull=True)
+                    | models.Q(timetable_entry__isnull=True, extra_class__isnull=False)
+                ),
+                name="session_has_exactly_one_class_source",
+            ),
+            models.UniqueConstraint(
+                fields=("timetable_entry", "class_date"),
+                condition=models.Q(timetable_entry__isnull=False),
+                name="unique_session_per_timetable_date",
+            ),
+        ]
+        ordering = ["-class_date"]
+
+    def clean(self):
+        super().clean()
+
+        if not self.class_date:
+            return
+
+        # Exactly one class source must be provided.
+        if bool(self.timetable_entry_id) == bool(self.extra_class_id):
+            raise ValidationError(
+                "An attendance session must belong to exactly one class."
+            )
+
+        if self.timetable_entry_id:
+            expected_weekday = self.timetable_entry.weekday
+
+            # A cancelled class cannot have an attendance session.
+            if ClassCancellation.objects.filter(
+                timetable_entry=self.timetable_entry,
+                class_date=self.class_date,
+            ).exists():
+                raise ValidationError(
+                    "This class was cancelled and cannot have an attendance session."
+                )
+
+            # Validate the date against the timetable weekday.
+            actual_weekday = get_effective_timetable_weekday(self.class_date)
+
+            if actual_weekday != expected_weekday:
+                raise ValidationError(
+                    "The selected date does not match the scheduled timetable weekday."
+                )
+
+        elif self.extra_class_id:
+            if self.extra_class.class_date != self.class_date:
+                raise ValidationError(
+                    "The attendance date must match the extra class date."
+                )
+
+    def __str__(self):
+        if self.timetable_entry_id:
+            return f"{self.timetable_entry.assignment.subject} - {self.class_date}"
+
+        return f"{self.extra_class.subject} - {self.class_date} (Extra Class)"
 
 
 class Student(models.Model):
@@ -290,7 +570,10 @@ class Attendance(models.Model):
         if not self.session_id or not self.student_id:
             return
 
-        session_classroom_id = self.session.timetable_entry.assignment.classroom_id
+        if self.session.timetable_entry_id:
+            session_classroom_id = self.session.timetable_entry.assignment.classroom_id
+        else:
+            session_classroom_id = self.session.extra_class.classroom_id
 
         if self.student.classroom_id != session_classroom_id:
             raise ValidationError(
@@ -344,3 +627,34 @@ class AcademicCalendarDay(models.Model):
             return f"{self.date} - Holiday"
 
         return f"{self.date} - {self.get_timetable_weekday_display()}"
+
+
+WEEKDAY_CODES = {
+    0: "MON",
+    1: "TUE",
+    2: "WED",
+    3: "THU",
+    4: "FRI",
+}
+
+
+def get_effective_timetable_weekday(class_date):
+    """
+    Returns the timetable weekday applicable to a date.
+
+    Saturdays are holidays unless explicitly configured
+    as working days in the academic calendar.
+    """
+
+    if class_date.weekday() != 5:
+        return WEEKDAY_CODES.get(class_date.weekday())
+
+    calendar_day = AcademicCalendarDay.objects.filter(date=class_date).first()
+
+    if not calendar_day:
+        return None
+
+    if calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY:
+        return None
+
+    return calendar_day.timetable_weekday

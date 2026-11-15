@@ -23,16 +23,42 @@
             </div>
         </div>
 
+        
         <form method="post" action="{% url 'create_classroom' %}" class="form-inline">
             {% csrf_token %}
 
             <div class="form-field">
-                <label for="name">Classroom Name</label>
+                <label for="name">Section</label>
                 <input
                     type="text"
                     name="name"
                     id="name"
-                    placeholder="e.g. CSE - Semester 1"
+                    placeholder="e.g. C3"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="department">Department</label>
+                <select name="department" id="department" required>
+                    <option value="">Select Department</option>
+                    <option value="CSE">Computer Science & Engineering (CSE)</option>
+                    <option value="ECE">Electronics & Communication Engineering (ECE)</option>
+                    <option value="EEE">Electrical & Electronics Engineering (EEE)</option>
+                    <option value="ME">Mechanical Engineering (ME)</option>
+                    <option value="CE">Civil Engineering (CE)</option>
+                    <option value="ISE">Information Science & Engineering (ISE)</option>
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="semester">Semester</label>
+                <input
+                    type="number"
+                    name="semester"
+                    id="semester"
+                    min="1"
+                    placeholder="e.g. 3"
                     required
                 >
             </div>
@@ -41,6 +67,7 @@
                 Create Classroom
             </button>
         </form>
+
     </section>
 {% endif %}
 
@@ -92,6 +119,10 @@
                     </div>
 
                     <h3>{{ classroom.name }}</h3>
+
+                    <p class="text-muted">
+                        {{ classroom.department }} · Semester {{ classroom.semester }}
+                    </p>
 
                     {% if classroom.class_teacher %}
                         <p class="text-muted">

@@ -1,26 +1,36 @@
 import secrets
 import string
 from datetime import date, datetime, time, timedelta
+from io import BytesIO
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.core.mail import EmailMessage
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
+from openpyxl import Workbook
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from .models import (
     AcademicCalendarDay,
     Attendance,
     AttendanceSession,
+    ClassCancellation,
     Classroom,
+    ExtraClass,
     Student,
     Subject,
     SubjectAssignment,
     TimetableEntry,
     User,
+    get_effective_timetable_weekday,
 )
 
 # Period start and end times
@@ -34,39 +44,6 @@ PERIOD_TIMES = {
 }
 
 
-WEEKDAY_CODES = {
-    0: "MON",
-    1: "TUE",
-    2: "WED",
-    3: "THU",
-    4: "FRI",
-    5: "SAT",
-    6: None,
-}
-
-
-def get_effective_timetable_weekday(class_date):
-    """
-    Returns the timetable weekday applicable to a date.
-
-    Saturdays are holidays unless explicitly configured
-    as working days in the academic calendar.
-    """
-
-    if class_date.weekday() != 5:
-        return WEEKDAY_CODES[class_date.weekday()]
-
-    calendar_day = AcademicCalendarDay.objects.filter(date=class_date).first()
-
-    if not calendar_day:
-        return None
-
-    if calendar_day.day_type == AcademicCalendarDay.DayType.HOLIDAY:
-        return None
-
-    return calendar_day.timetable_weekday
-
-
 def get_class_datetimes(timetable_entry, class_date):
     """Returns the scheduled start and end datetimes for a class."""
     start_time = PERIOD_TIMES[timetable_entry.period][0]
@@ -78,6 +55,25 @@ def get_class_datetimes(timetable_entry, class_date):
 
     start_datetime = timezone.make_aware(datetime.combine(class_date, start_time))
     end_datetime = timezone.make_aware(datetime.combine(class_date, end_time))
+
+    return start_datetime, end_datetime
+
+
+def get_extra_class_datetimes(extra_class):
+    """Returns the scheduled start and end datetimes for an extra class."""
+    start_time = PERIOD_TIMES[extra_class.period][0]
+
+    if extra_class.subject.is_lab:
+        end_time = PERIOD_TIMES[extra_class.period + 1][1]
+    else:
+        end_time = PERIOD_TIMES[extra_class.period][1]
+
+    start_datetime = timezone.make_aware(
+        datetime.combine(extra_class.class_date, start_time)
+    )
+    end_datetime = timezone.make_aware(
+        datetime.combine(extra_class.class_date, end_time)
+    )
 
     return start_datetime, end_datetime
 
@@ -124,6 +120,347 @@ def can_manage_classroom(user, classroom):
     )
 
 
+def generate_classroom_excel(
+    classroom, subject_classroom_reports, start_date, end_date
+):
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+
+    # Colours
+    navy = "1F4E78"
+    blue = "D9EAF7"
+    light_blue = "EAF2F8"
+    white = "FFFFFF"
+    grey = "666666"
+    red = "F4CCCC"
+    yellow = "FFF2CC"
+    border_color = "D9E1F2"
+
+    thin_border = Border(bottom=Side(style="thin", color=border_color))
+
+    title_font = Font(
+        name="Arial",
+        size=18,
+        bold=True,
+        color=navy,
+    )
+
+    header_fill = PatternFill(
+        fill_type="solid",
+        fgColor=navy,
+    )
+
+    header_font = Font(
+        name="Arial",
+        bold=True,
+        color=white,
+        size=11,
+    )
+
+    for report in subject_classroom_reports:
+        subject = report["subject"]
+
+        worksheet = workbook.create_sheet(title=subject.name[:31])
+
+        worksheet.sheet_view.showGridLines = False
+
+        # --------------------------------------------------
+        # Report heading
+        # --------------------------------------------------
+
+        worksheet.merge_cells("A1:F1")
+        worksheet["A1"] = "ATTENDANCE REPORT"
+        worksheet["A1"].font = title_font
+        worksheet["A1"].alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+        )
+
+        worksheet.row_dimensions[1].height = 35
+
+        worksheet.merge_cells("A2:F2")
+        worksheet["A2"] = f"Classroom: {classroom.name}"
+        worksheet["A2"].font = Font(
+            name="Arial",
+            size=12,
+            bold=True,
+        )
+
+        worksheet.merge_cells("A3:F3")
+        worksheet["A3"] = f"Subject: {subject.name}"
+        worksheet["A3"].font = Font(
+            name="Arial",
+            size=11,
+        )
+
+        # --------------------------------------------------
+        # Actual session date range for this subject
+        # --------------------------------------------------
+
+        sessions = AttendanceSession.objects.filter(
+            timetable_entry__assignment__classroom=classroom,
+            timetable_entry__assignment__subject=subject,
+        )
+
+        if start_date:
+            sessions = sessions.filter(class_date__gte=start_date)
+
+        if end_date:
+            sessions = sessions.filter(class_date__lte=end_date)
+
+        first_session = (
+            sessions.order_by("class_date").values_list("class_date", flat=True).first()
+        )
+
+        last_session = (
+            sessions.order_by("-class_date")
+            .values_list("class_date", flat=True)
+            .first()
+        )
+
+        if first_session and last_session:
+            date_range = (
+                f"{first_session.strftime('%d %b %Y')} "
+                f"to {last_session.strftime('%d %b %Y')}"
+            )
+        else:
+            date_range = "No attendance sessions recorded"
+
+        worksheet.merge_cells("A4:F4")
+        worksheet["A4"] = f"Report period: {date_range}"
+        worksheet["A4"].font = Font(
+            name="Arial",
+            size=10,
+            italic=True,
+            color=grey,
+        )
+
+        # --------------------------------------------------
+        # Summary section
+        # --------------------------------------------------
+
+        student_reports = report["student_reports"]
+
+        total_students = len(student_reports)
+        total_sessions = report["total_sessions"]
+
+        class_average = (
+            round(
+                sum(item["percentage"] for item in student_reports) / total_students,
+                2,
+            )
+            if total_students
+            else 0
+        )
+
+        summary_items = [
+            ("A6:B6", "A7:B7", "TOTAL STUDENTS", total_students),
+            ("C6:D6", "C7:D7", "TOTAL SESSIONS", total_sessions),
+            ("E6:F6", "E7:F7", "CLASS AVERAGE", class_average),
+        ]
+
+        for label_range, value_range, label, value in summary_items:
+            worksheet.merge_cells(label_range)
+            worksheet.merge_cells(value_range)
+
+            label_cell = worksheet[label_range.split(":")[0]]
+            value_cell = worksheet[value_range.split(":")[0]]
+
+            label_cell.value = label
+            label_cell.fill = PatternFill(
+                fill_type="solid",
+                fgColor=navy,
+            )
+            label_cell.font = Font(
+                bold=True,
+                color=white,
+                size=10,
+            )
+            label_cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+            )
+
+            value_cell.value = value
+            value_cell.fill = PatternFill(
+                fill_type="solid",
+                fgColor=light_blue,
+            )
+            value_cell.font = Font(
+                bold=True,
+                size=15,
+                color=navy,
+            )
+            value_cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+            )
+
+            if label == "CLASS AVERAGE":
+                value_cell.number_format = '0.00"%"'
+
+        worksheet.row_dimensions[6].height = 23
+        worksheet.row_dimensions[7].height = 32
+
+        # --------------------------------------------------
+        # Student attendance table
+        # --------------------------------------------------
+
+        worksheet.merge_cells("A9:F9")
+        worksheet["A9"] = "STUDENT ATTENDANCE DETAILS"
+        worksheet["A9"].font = Font(
+            bold=True,
+            size=12,
+            color=navy,
+        )
+        worksheet["A9"].alignment = Alignment(
+            horizontal="left",
+            vertical="center",
+        )
+
+        headers = [
+            "Roll No.",
+            "Student Name",
+            "Present",
+            "Absent",
+            "Total Sessions",
+            "Attendance %",
+        ]
+
+        header_row = 10
+
+        for column, heading in enumerate(headers, start=1):
+            cell = worksheet.cell(
+                row=header_row,
+                column=column,
+                value=heading,
+            )
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+            )
+
+        worksheet.row_dimensions[header_row].height = 28
+
+        for item in student_reports:
+            student = item["student"]
+
+            worksheet.append(
+                [
+                    student.roll_no,
+                    student.name,
+                    item["present"],
+                    item["absent"],
+                    item["total"],
+                    item["percentage"],
+                ]
+            )
+
+        first_data_row = header_row + 1
+        last_data_row = worksheet.max_row
+
+        # --------------------------------------------------
+        # Student row formatting
+        # --------------------------------------------------
+
+        for row_number in range(first_data_row, last_data_row + 1):
+            fill_color = white if row_number % 2 == 0 else light_blue
+
+            for cell in worksheet[row_number]:
+                cell.fill = PatternFill(
+                    fill_type="solid",
+                    fgColor=fill_color,
+                )
+                cell.border = thin_border
+                cell.font = Font(
+                    name="Arial",
+                    size=10,
+                )
+                cell.alignment = Alignment(
+                    vertical="center",
+                    horizontal=("left" if cell.column == 2 else "center"),
+                )
+
+            worksheet.cell(
+                row=row_number,
+                column=6,
+            ).number_format = '0.00"%"'
+
+            worksheet.row_dimensions[row_number].height = 23
+
+        # --------------------------------------------------
+        # Attendance highlighting
+        # --------------------------------------------------
+
+        attendance_range = f"F{first_data_row}:F{last_data_row}"
+
+        worksheet.conditional_formatting.add(
+            attendance_range,
+            CellIsRule(
+                operator="lessThan",
+                formula=["75"],
+                fill=PatternFill(
+                    fill_type="solid",
+                    fgColor=red,
+                ),
+            ),
+        )
+
+        worksheet.conditional_formatting.add(
+            attendance_range,
+            CellIsRule(
+                operator="between",
+                formula=["75", "84.999999"],
+                fill=PatternFill(
+                    fill_type="solid",
+                    fgColor=yellow,
+                ),
+            ),
+        )
+
+        # --------------------------------------------------
+        # Table settings
+        # --------------------------------------------------
+
+        worksheet.freeze_panes = "A11"
+
+        if last_data_row >= first_data_row:
+            worksheet.auto_filter.ref = f"A{header_row}:F{last_data_row}"
+
+        column_widths = {
+            "A": 13,
+            "B": 34,
+            "C": 15,
+            "D": 15,
+            "E": 19,
+            "F": 19,
+        }
+
+        for column, width in column_widths.items():
+            worksheet.column_dimensions[column].width = width
+
+        # Print settings
+        worksheet.sheet_properties.pageSetUpPr.fitToPage = True
+        worksheet.page_setup.fitToWidth = 1
+        worksheet.page_setup.fitToHeight = 0
+        worksheet.page_setup.orientation = "landscape"
+        worksheet.page_setup.paperSize = worksheet.PAPERSIZE_A4
+
+        worksheet.print_title_rows = "1:10"
+
+    # ------------------------------------------------------
+    # Save workbook
+    # ------------------------------------------------------
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    return output
+
+
 @login_required
 def dashboard(request):
     classrooms = get_accessible_classrooms(request.user)
@@ -151,22 +488,49 @@ def create_classroom(request):
 
     if request.method == "POST":
         name = request.POST.get("name", "").strip()
+        department = request.POST.get("department", "").strip()
+        semester_value = request.POST.get("semester", "").strip()
+        allowed_departments = {
+            "CSE",
+            "ECE",
+            "EEE",
+            "ME",
+            "CE",
+            "ISE",
+        }
 
-        if name:
-            Classroom.objects.create(
-                name=name,
-                code=generate_class_code(),
-                class_teacher=None,
+        if department not in allowed_departments:
+            messages.error(request, "Please select a valid department.")
+            return redirect("dashboard")
+        if not name or not department or not semester_value:
+            messages.error(
+                request,
+                "Please fill in the classroom name, department and semester.",
             )
+            return redirect("dashboard")
 
-            messages.success(request, "Classroom created successfully.")
+        try:
+            semester = int(semester_value)
 
-        else:
-            messages.error(request, "Please enter a classroom name.")
+            if semester < 1:
+                raise ValueError
 
+        except (ValueError, TypeError):
+            messages.error(request, "Please enter a valid semester number.")
+            return redirect("dashboard")
+
+        Classroom.objects.create(
+            name=name,
+            code=generate_class_code(),
+            department=department,
+            semester=semester,
+            class_teacher=None,
+        )
+
+        messages.success(request, "Classroom created successfully.")
         return redirect("dashboard")
 
-    return render(request, "attendance/create_classroom.html")
+    return redirect("dashboard")
 
 
 @login_required
@@ -443,6 +807,24 @@ def teacher_timetable(request):
     today = timezone.localdate()
     now = timezone.localtime()
 
+    cancelled_slots = set(
+        ClassCancellation.objects.filter(
+            timetable_entry__in=entries,
+            class_date__range=(today, today + timedelta(days=6)),
+        ).values_list("timetable_entry_id", "class_date")
+    )
+
+    extra_classes = list(
+        ExtraClass.objects.filter(
+            teacher=request.user,
+            class_date__range=(today, today + timedelta(days=6)),
+        ).select_related(
+            "classroom",
+            "subject",
+            "teacher",
+        )
+    )
+
     scheduled_classes = []
 
     # Show today's classes and the following six days.
@@ -463,7 +845,11 @@ def teacher_timetable(request):
                 class_date,
             )
 
-            status = get_class_status(entry, class_date)
+            is_cancelled = (entry.id, class_date) in cancelled_slots
+
+            status = (
+                "cancelled" if is_cancelled else get_class_status(entry, class_date)
+            )
 
             if now < start_datetime:
                 display_status = "upcoming"
@@ -481,18 +867,64 @@ def teacher_timetable(request):
                     "end_time": end_datetime.strftime("%H:%M"),
                     "status": status,
                     "is_current": start_datetime <= now <= end_datetime,
-                    "show_mark": (status == "editable" and now >= start_datetime),
-                    "show_report": now >= end_datetime,
+                    "show_mark": (
+                        not is_cancelled
+                        and status == "editable"
+                        and now >= start_datetime
+                    ),
+                    "show_report": not is_cancelled and now >= end_datetime,
                     "is_next": False,
                     "display_status": display_status,
+                    "is_cancelled": is_cancelled,
                 }
             )
+
+            # Add extra classes scheduled by this teacher.
+    for extra_class in extra_classes:
+        start_datetime, end_datetime = get_extra_class_datetimes(extra_class)
+
+        if now < start_datetime:
+            status = "upcoming"
+            display_status = "upcoming"
+        elif now <= end_datetime:
+            status = "editable"
+            display_status = "ongoing"
+        else:
+            status = (
+                "editable" if now <= end_datetime + timedelta(hours=24) else "locked"
+            )
+            display_status = "completed"
+
+        scheduled_classes.append(
+            {
+                "entry": None,
+                "extra_class": extra_class,
+                "is_extra_class": True,
+                "classroom": extra_class.classroom,
+                "subject": extra_class.subject,
+                "class_date": extra_class.class_date,
+                "weekday": extra_class.class_date.strftime("%A"),
+                "start_time": start_datetime.strftime("%H:%M"),
+                "end_time": end_datetime.strftime("%H:%M"),
+                "status": status,
+                "is_current": start_datetime <= now <= end_datetime,
+                "show_mark": status != "upcoming",
+                "show_report": False,
+                "is_next": False,
+                "display_status": display_status,
+                "is_cancelled": False,
+            }
+        )
 
     scheduled_classes.sort(
         key=lambda item: (
             item["class_date"],
             item["start_time"],
-            item["entry"].period,
+            (
+                item["extra_class"].period
+                if item.get("is_extra_class")
+                else item["entry"].period
+            ),
         )
     )
 
@@ -517,6 +949,144 @@ def teacher_timetable(request):
         "attendance/teacher_timetable.html",
         {
             "scheduled_classes": scheduled_classes,
+        },
+    )
+
+
+@login_required
+@require_POST
+def cancel_class(request, timetable_entry_id):
+    if request.user.role != User.Role.TEACHER:
+        messages.error(request, "Only teachers can cancel classes.")
+        return redirect("dashboard")
+
+    entry = get_object_or_404(
+        TimetableEntry.objects.select_related(
+            "assignment__teacher",
+            "assignment__classroom",
+            "assignment__subject",
+        ),
+        pk=timetable_entry_id,
+    )
+
+    if entry.assignment.teacher_id != request.user.id:
+        messages.error(request, "You cannot cancel another teacher's class.")
+        return redirect("teacher_timetable")
+
+    class_date_string = request.POST.get("class_date", "")
+
+    try:
+        class_date = datetime.strptime(
+            class_date_string,
+            "%Y-%m-%d",
+        ).date()
+    except ValueError:
+        messages.error(request, "Invalid class date.")
+        return redirect("teacher_timetable")
+
+    start_datetime, _ = get_class_datetimes(entry, class_date)
+
+    if timezone.localtime() >= start_datetime:
+        messages.error(request, "A class cannot be cancelled after it has started.")
+        return redirect("teacher_timetable")
+
+    cancellation = ClassCancellation(
+        timetable_entry=entry,
+        class_date=class_date,
+        cancelled_by=request.user,
+    )
+
+    try:
+        cancellation.full_clean()
+        cancellation.save()
+        messages.success(request, "Class cancelled successfully.")
+    except ValidationError as error:
+        messages.error(request, "; ".join(error.messages))
+    except IntegrityError:
+        messages.error(request, "This class has already been cancelled.")
+
+    return redirect("teacher_timetable")
+
+
+@login_required
+def schedule_extra_class(request):
+    if request.user.role != User.Role.TEACHER:
+        messages.error(request, "Only teachers can schedule extra classes.")
+        return redirect("dashboard")
+
+    # Subjects this teacher is qualified to teach.
+    subject_ids = (
+        SubjectAssignment.objects.filter(
+            teacher=request.user,
+        )
+        .values_list("subject_id", flat=True)
+        .distinct()
+    )
+
+    subjects = Subject.objects.filter(
+        id__in=subject_ids,
+    ).order_by("name")
+
+    # Classrooms where at least one of those subjects is assigned.
+    classroom_ids = (
+        SubjectAssignment.objects.filter(
+            subject_id__in=subject_ids,
+        )
+        .values_list("classroom_id", flat=True)
+        .distinct()
+    )
+
+    classrooms = Classroom.objects.filter(
+        id__in=classroom_ids,
+    ).order_by("name")
+
+    if request.method == "POST":
+        class_date_string = request.POST.get("class_date", "")
+        classroom_id = request.POST.get("classroom")
+        subject_id = request.POST.get("subject")
+        period_string = request.POST.get("period")
+
+        try:
+            class_date = date.fromisoformat(class_date_string)
+            classroom = get_object_or_404(classrooms, pk=classroom_id)
+            subject = get_object_or_404(subjects, pk=subject_id)
+            period = int(period_string)
+
+            extra_class = ExtraClass(
+                classroom=classroom,
+                subject=subject,
+                teacher=request.user,
+                class_date=class_date,
+                period=period,
+                created_by=request.user,
+            )
+
+            extra_class.full_clean()
+            extra_class.save()
+
+            messages.success(request, "Extra class scheduled successfully.")
+            return redirect("teacher_timetable")
+
+        except (ValueError, TypeError):
+            messages.error(request, "Please enter valid extra-class details.")
+
+        except ValidationError as error:
+            messages.error(request, "; ".join(error.messages))
+
+        except IntegrityError:
+            messages.error(
+                request,
+                "This extra class conflicts with an existing schedule.",
+            )
+
+    return render(
+        request,
+        "attendance/schedule_extra_class.html",
+        {
+            "subjects": subjects,
+            "classrooms": classrooms,
+            "periods": range(1, 7),
+            "form_data": request.POST if request.method == "POST" else {},
         },
     )
 
@@ -604,27 +1174,58 @@ def delete_student(request, classroom_id, student_id):
 
 
 @login_required
-def mark_attendance(request, timetable_entry_id):
-    timetable_entry = get_object_or_404(
-        TimetableEntry.objects.select_related(
-            "assignment__classroom",
-            "assignment__subject",
-            "assignment__teacher",
-        ),
-        id=timetable_entry_id,
-    )
+def mark_attendance(request, timetable_entry_id=None, extra_class_id=None):
 
-    assignment = timetable_entry.assignment
-    classroom = assignment.classroom
+    timetable_entry = None
+    extra_class = None
+    is_extra_class = extra_class_id is not None
 
-    # Check permissions.
-    if request.user.role == User.Role.TEACHER:
-        if assignment.teacher_id != request.user.id:
-            messages.error(request, "You cannot mark attendance for this subject.")
+    if is_extra_class:
+        extra_class = get_object_or_404(
+            ExtraClass.objects.select_related(
+                "classroom",
+                "subject",
+                "teacher",
+            ),
+            id=extra_class_id,
+        )
+
+        classroom = extra_class.classroom
+
+        if request.user.role == User.Role.TEACHER:
+            if extra_class.teacher_id != request.user.id:
+                messages.error(
+                    request,
+                    "You cannot mark attendance for this extra class.",
+                )
+                return redirect("dashboard")
+
+        elif request.user.role != User.Role.ADMIN:
             return redirect("dashboard")
 
-    elif request.user.role != User.Role.ADMIN:
-        return redirect("dashboard")
+    else:
+        timetable_entry = get_object_or_404(
+            TimetableEntry.objects.select_related(
+                "assignment__classroom",
+                "assignment__subject",
+                "assignment__teacher",
+            ),
+            id=timetable_entry_id,
+        )
+
+        assignment = timetable_entry.assignment
+        classroom = assignment.classroom
+
+        if request.user.role == User.Role.TEACHER:
+            if assignment.teacher_id != request.user.id:
+                messages.error(
+                    request,
+                    "You cannot mark attendance for this subject.",
+                )
+                return redirect("dashboard")
+
+        elif request.user.role != User.Role.ADMIN:
+            return redirect("dashboard")
 
     students = classroom.students.order_by("roll_no")
 
@@ -635,24 +1236,63 @@ def mark_attendance(request, timetable_entry_id):
         )
         return redirect("classroom_detail", classroom_id=classroom.id)
 
-    selected_date = request.GET.get("date", timezone.localdate().isoformat())
+    if is_extra_class:
+        selected_date = extra_class.class_date
+    else:
+        selected_date = request.GET.get(
+            "date",
+            timezone.localdate().isoformat(),
+        )
 
-    if request.method == "POST":
-        selected_date = request.POST.get("class_date", "")
+        if request.method == "POST":
+            selected_date = request.POST.get("class_date", "")
 
-    try:
-        selected_date = date.fromisoformat(selected_date)
+        try:
+            selected_date = date.fromisoformat(selected_date)
 
-        effective_weekday = get_effective_timetable_weekday(selected_date)
+            effective_weekday = get_effective_timetable_weekday(selected_date)
 
-        if effective_weekday != timetable_entry.weekday:
-            raise ValueError
+            if effective_weekday != timetable_entry.weekday:
+                raise ValueError
 
-    except (ValueError, TypeError):
-        messages.error(request, "Please select a valid date for this class.")
-        return redirect("teacher_timetable")
+        except (ValueError, TypeError):
+            messages.error(request, "Please select a valid date for this class.")
+            return redirect("teacher_timetable")
 
-    class_status = get_class_status(timetable_entry, selected_date)
+    # Cancelled classes cannot have attendance marked.
+    if not is_extra_class:
+        is_cancelled = ClassCancellation.objects.filter(
+            timetable_entry=timetable_entry,
+            class_date=selected_date,
+        ).exists()
+
+        if is_cancelled:
+            messages.error(request, "This class has been cancelled.")
+            return redirect("teacher_timetable")
+
+    # Determine the attendance editing window.
+    if is_extra_class:
+        start_datetime, end_datetime = get_extra_class_datetimes(extra_class)
+        now = timezone.localtime()
+
+        if now < start_datetime:
+            class_status = "upcoming"
+        elif now <= end_datetime + timedelta(hours=24):
+            class_status = "editable"
+        else:
+            class_status = "locked"
+    else:
+        class_status = get_class_status(timetable_entry, selected_date)
+    if is_extra_class:
+        attendance_url = reverse(
+            "extra_class_attendance",
+            args=[extra_class.id],
+        )
+    else:
+        attendance_url = reverse(
+            "mark_attendance",
+            args=[timetable_entry.id],
+        )
 
     # Upcoming classes cannot have attendance marked.
     if class_status == "upcoming":
@@ -671,35 +1311,106 @@ def mark_attendance(request, timetable_entry_id):
             "The 24-hour attendance editing window has expired. "
             "Attendance is now read-only.",
         )
-        return redirect(
-            f"{reverse('mark_attendance', args=[timetable_entry.id])}"
-            f"?date={selected_date.isoformat()}"
-        )
+        return redirect(f"{attendance_url}?date={selected_date.isoformat()}")
 
     if request.method == "POST":
         attendance_data = []
 
-        for student in students:
-            status = request.POST.get(f"status_{student.id}")
+        # Mode 1: Teacher enters only absent roll numbers.
+        if (
+            request.user.role == User.Role.TEACHER
+            and request.user.attendance_mode == User.AttendanceMode.ABSENT_ROLL_NUMBERS
+        ):
+            raw_roll_numbers = request.POST.get("absent_roll_numbers", "")
 
-            if status not in ["PRESENT", "ABSENT"]:
-                messages.error(
-                    request,
-                    "Please mark every student as Present or Absent.",
+            entered_roll_numbers = [
+                roll.strip()
+                for roll in raw_roll_numbers.replace(",", " ").replace(";", " ").split()
+                if roll.strip()
+            ]
+
+            # Detect duplicate entries.
+            seen_roll_numbers = set()
+            duplicate_roll_numbers = []
+
+            for roll in entered_roll_numbers:
+                normalized = roll.casefold()
+
+                if normalized in seen_roll_numbers:
+                    duplicate_roll_numbers.append(roll)
+                else:
+                    seen_roll_numbers.add(normalized)
+
+            # Match entered roll numbers with students in this classroom.
+            students_by_roll = {
+                str(student.roll_no).strip().casefold(): student for student in students
+            }
+
+            invalid_roll_numbers = [
+                roll
+                for roll in entered_roll_numbers
+                if roll.casefold() not in students_by_roll
+            ]
+
+            if duplicate_roll_numbers or invalid_roll_numbers:
+                error_parts = []
+
+                if duplicate_roll_numbers:
+                    error_parts.append(
+                        "Duplicate roll numbers: " + ", ".join(duplicate_roll_numbers)
+                    )
+
+                if invalid_roll_numbers:
+                    error_parts.append(
+                        "Invalid roll numbers: " + ", ".join(invalid_roll_numbers)
+                    )
+
+                messages.error(request, ". ".join(error_parts) + ".")
+
+                return redirect(f"{attendance_url}?date={selected_date.isoformat()}")
+
+            absent_roll_numbers = {roll.casefold() for roll in entered_roll_numbers}
+
+            for student in students:
+                status = (
+                    "ABSENT"
+                    if str(student.roll_no).strip().casefold() in absent_roll_numbers
+                    else "PRESENT"
                 )
 
-                return redirect(
-                    f"{reverse('mark_attendance', args=[timetable_entry.id])}"
-                    f"?date={selected_date.isoformat()}"
-                )
+                attendance_data.append((student, status))
 
-            attendance_data.append((student, status))
+        # Mode 2: Individual Present/Absent selection.
+        else:
+            for student in students:
+                status = request.POST.get(f"status_{student.id}")
 
+                if status not in ["PRESENT", "ABSENT"]:
+                    messages.error(
+                        request,
+                        "Please mark every student as Present or Absent.",
+                    )
+
+                    return redirect(
+                        f"{attendance_url}?date={selected_date.isoformat()}"
+                    )
+
+                attendance_data.append((student, status))
+
+        # Save attendance using the existing database structure.
         with transaction.atomic():
-            session, created = AttendanceSession.objects.get_or_create(
-                timetable_entry=timetable_entry,
-                class_date=selected_date,
-            )
+            if is_extra_class:
+                session, created = AttendanceSession.objects.get_or_create(
+                    extra_class=extra_class,
+                    defaults={"class_date": selected_date},
+                )
+            else:
+                session, created = AttendanceSession.objects.get_or_create(
+                    timetable_entry=timetable_entry,
+                    class_date=selected_date,
+                )
+
+            session.full_clean()
 
             for student, status in attendance_data:
                 attendance, created = Attendance.objects.get_or_create(
@@ -713,18 +1424,19 @@ def mark_attendance(request, timetable_entry_id):
 
                 attendance.full_clean()
                 attendance.save()
-
         messages.success(request, "Attendance submitted successfully.")
 
-        return redirect(
-            f"{reverse('mark_attendance', args=[timetable_entry.id])}"
-            f"?date={selected_date.isoformat()}"
-        )
+        return redirect(f"{attendance_url}?date={selected_date.isoformat()}")
 
-    session = AttendanceSession.objects.filter(
-        timetable_entry=timetable_entry,
-        class_date=selected_date,
-    ).first()
+    if is_extra_class:
+        session = AttendanceSession.objects.filter(
+            extra_class=extra_class,
+        ).first()
+    else:
+        session = AttendanceSession.objects.filter(
+            timetable_entry=timetable_entry,
+            class_date=selected_date,
+        ).first()
 
     existing_attendance = {}
 
@@ -752,6 +1464,8 @@ def mark_attendance(request, timetable_entry_id):
             "selected_date": selected_date,
             "session": session,
             "is_locked": is_locked,
+            "extra_class": extra_class,
+            "is_extra_class": is_extra_class,
         },
     )
 
@@ -1371,5 +2085,314 @@ def teacher_report(request, teacher_id):
             "selected_subjects": selected_subjects,
             "subject_classroom_reports": subject_classroom_reports,
             "total_classroom_sessions": total_classroom_sessions,
+        },
+    )
+
+
+@login_required
+def download_classroom_report_excel(request, teacher_id):
+    teacher = get_object_or_404(
+        User,
+        id=teacher_id,
+        role=User.Role.TEACHER,
+    )
+
+    # Apply the same report permissions as teacher_report().
+    if request.user.role == User.Role.ADMIN:
+        assignments = SubjectAssignment.objects.filter(teacher=teacher)
+
+    elif request.user.role == User.Role.TEACHER:
+        if request.user.id == teacher.id:
+            assignments = SubjectAssignment.objects.filter(
+                Q(teacher=teacher) | Q(classroom__class_teacher=request.user)
+            )
+        else:
+            assignments = SubjectAssignment.objects.filter(
+                teacher=teacher,
+                classroom__class_teacher=request.user,
+            )
+
+            if not assignments.exists():
+                messages.error(
+                    request,
+                    "You don't have permission to download this report.",
+                )
+                return redirect("dashboard")
+    else:
+        return redirect("dashboard")
+
+    assignments = assignments.select_related("classroom", "subject")
+    assignment_list = list(assignments)
+
+    # Validate the selected classroom.
+    classroom_id = request.GET.get("classroom_id", "").strip()
+
+    if not classroom_id.isdigit():
+        messages.error(request, "Please select a valid classroom.")
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    classroom_assignments = [
+        assignment
+        for assignment in assignment_list
+        if assignment.classroom_id == int(classroom_id)
+    ]
+
+    if not classroom_assignments:
+        messages.error(
+            request,
+            "You don't have permission to access this classroom.",
+        )
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    classroom = classroom_assignments[0].classroom
+
+    # Validate selected subjects against permitted assignments.
+    available_subject_ids = {
+        assignment.subject_id for assignment in classroom_assignments
+    }
+
+    if "subject_ids" in request.GET:
+        requested_ids = request.GET.getlist("subject_ids")
+        selected_ids = {int(value) for value in requested_ids if value.isdigit()}
+    else:
+        selected_ids = available_subject_ids
+
+    selected_ids &= available_subject_ids
+
+    report_assignments = [
+        assignment
+        for assignment in classroom_assignments
+        if assignment.subject_id in selected_ids
+    ]
+
+    if not report_assignments:
+        messages.error(request, "Please select at least one subject.")
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    # Validate the date range.
+    start_date_value = request.GET.get("start_date", "").strip()
+    end_date_value = request.GET.get("end_date", "").strip()
+
+    try:
+        start_date = date.fromisoformat(start_date_value) if start_date_value else None
+        end_date = date.fromisoformat(end_date_value) if end_date_value else None
+
+        if start_date and end_date and start_date > end_date:
+            raise ValueError
+
+    except (ValueError, TypeError):
+        messages.error(request, "Please select a valid date range.")
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    # Generate the same per-subject student statistics as the report.
+    students = list(Student.objects.filter(classroom=classroom).order_by("roll_no"))
+
+    subject_classroom_reports = []
+
+    for assignment in report_assignments:
+        subject_sessions = AttendanceSession.objects.filter(
+            timetable_entry__assignment=assignment,
+        )
+
+        if start_date:
+            subject_sessions = subject_sessions.filter(class_date__gte=start_date)
+
+        if end_date:
+            subject_sessions = subject_sessions.filter(class_date__lte=end_date)
+
+        total_subject_sessions = subject_sessions.count()
+
+        student_stats = (
+            Attendance.objects.filter(
+                session__in=subject_sessions,
+                student__classroom=classroom,
+            )
+            .values("student_id")
+            .annotate(
+                present_count=Count(
+                    "id",
+                    filter=Q(status=Attendance.Status.PRESENT),
+                ),
+            )
+        )
+
+        stats_by_student = {
+            item["student_id"]: item["present_count"] for item in student_stats
+        }
+
+        student_reports = []
+
+        for student in students:
+            present_count = stats_by_student.get(student.id, 0)
+            absent_count = max(total_subject_sessions - present_count, 0)
+
+            percentage = (
+                round(present_count / total_subject_sessions * 100, 2)
+                if total_subject_sessions
+                else 0
+            )
+
+            student_reports.append(
+                {
+                    "student": student,
+                    "present": present_count,
+                    "absent": absent_count,
+                    "total": total_subject_sessions,
+                    "percentage": percentage,
+                }
+            )
+
+        student_reports.sort(
+            key=lambda item: (
+                item["percentage"],
+                item["student"].roll_no,
+            )
+        )
+
+        subject_classroom_reports.append(
+            {
+                "subject": assignment.subject,
+                "total_sessions": total_subject_sessions,
+                "student_reports": student_reports,
+            }
+        )
+
+    # Create and return the Excel file.
+    excel_file = generate_classroom_excel(
+        classroom,
+        subject_classroom_reports,
+        start_date,
+        end_date,
+    )
+
+    response = HttpResponse(
+        excel_file.getvalue(),
+        content_type=(
+            "application/vnd.openxmlformats-officedocument." "spreadsheetml.sheet"
+        ),
+    )
+
+    response["Content-Disposition"] = (
+        f'attachment; filename="{classroom.code}_attendance_report.xlsx"'
+    )
+
+    return response
+
+
+@login_required
+def email_classroom_report(request, teacher_id):
+    # The report must be sent to the currently logged-in user's email.
+    if not request.user.email:
+        messages.error(
+            request,
+            "Your account does not have an email address configured.",
+        )
+        return redirect("teacher_report", teacher_id=teacher_id)
+
+    # Reuse the download view to perform all permission checks,
+    # filtering, date validation, and Excel generation.
+    excel_response = download_classroom_report_excel(request, teacher_id)
+
+    # If validation failed, preserve the original redirect.
+    if excel_response.status_code != 200:
+        return excel_response
+
+    # Extract the generated Excel filename.
+    content_disposition = excel_response["Content-Disposition"]
+    filename = content_disposition.split('filename="', 1)[1].rsplit('"', 1)[0]
+
+    # Prepare the email with the Excel attachment.
+    email = EmailMessage(
+        subject="AttendanceLogger - Classroom Attendance Report",
+        body=(
+            "Hello,\n\n"
+            "Please find your requested classroom attendance report "
+            "attached as an Excel file.\n\n"
+            "Regards,\n"
+            "AttendanceLogger"
+        ),
+        to=[request.user.email],
+    )
+
+    email.attach(
+        filename,
+        excel_response.content,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    try:
+        email.send(fail_silently=False)
+        messages.success(
+            request,
+            f"Attendance report successfully emailed to {request.user.email}.",
+        )
+    except Exception:
+        messages.error(
+            request,
+            "Unable to send the report email. Please try again later.",
+        )
+
+    return redirect("teacher_report", teacher_id=teacher_id)
+
+
+@login_required
+def settings_view(request):
+    if request.method == "POST":
+        if request.POST.get("form_type") == "attendance_preferences":
+            if request.user.role != User.Role.TEACHER:
+                messages.error(
+                    request, "You are not allowed to change attendance preferences."
+                )
+                return redirect("settings")
+
+            attendance_mode = request.POST.get("attendance_mode")
+
+            valid_modes = [choice[0] for choice in User.AttendanceMode.choices]
+
+            if attendance_mode not in valid_modes:
+                messages.error(request, "Please select a valid attendance mode.")
+                return redirect("settings")
+
+            request.user.attendance_mode = attendance_mode
+            request.user.save(update_fields=["attendance_mode"])
+
+            messages.success(request, "Attendance preferences saved successfully.")
+            return redirect("settings")
+
+        if request.POST.get("form_type") == "account":
+            if request.user.role != User.Role.ADMIN:
+                messages.error(request, "You are not allowed to edit account details.")
+                return redirect("settings")
+
+            first_name = request.POST.get("first_name", "").strip()
+            last_name = request.POST.get("last_name", "").strip()
+            email = request.POST.get("email", "").strip()
+
+            if not first_name or not email:
+                messages.error(request, "First name and email are required.")
+                return redirect("settings")
+
+            if (
+                User.objects.filter(email__iexact=email)
+                .exclude(pk=request.user.pk)
+                .exists()
+            ):
+                messages.error(request, "This email address is already in use.")
+                return redirect("settings")
+
+            request.user.first_name = first_name
+            request.user.last_name = last_name
+            request.user.email = email
+            request.user.save()
+
+            messages.success(request, "Account details updated successfully.")
+            return redirect("settings")
+
+    return render(
+        request,
+        "attendance/settings.html",
+        {
+            "account_user": request.user,
+            "attendance_modes": User.AttendanceMode.choices,
         },
     )

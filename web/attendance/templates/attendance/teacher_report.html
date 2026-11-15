@@ -240,6 +240,7 @@
     {% if selected_classroom %}
         <section class="panel">
 
+            
             <div class="section-heading">
                 <div>
                     <h3>{{ selected_classroom.name }}</h3>
@@ -248,10 +249,28 @@
                     </p>
                 </div>
 
-                <span class="count-badge">
-                    {{ total_classroom_sessions }} sessions across selected subjects
-                </span>
+                <div class="report-actions">
+                    <span class="count-badge">
+                        {{ total_classroom_sessions }} sessions across selected subjects
+                    </span>
+
+                    <a
+                        id="download-excel-button"
+                        href="{% url 'download_classroom_report_excel' teacher.id %}"
+                        class="button button-secondary"
+                    >
+                        ↓ Download Excel
+                    </a>
+                    <a
+                        id="email-report-button"
+                        href="{% url 'email_classroom_report' teacher.id %}"
+                        class="button button-secondary"
+                    >
+                        ✉ Email Report
+                    </a>
+                </div>
             </div>
+
 
             {% if subject_classroom_reports %}
 
@@ -296,7 +315,13 @@
                                                 <td>{{ student_report.absent }}</td>
                                                 <td>{{ student_report.total }}</td>
                                                 <td>
-                                                    <strong {% if student_report.percentage < 75 %}class="text-danger"{% endif %}>
+                                                    <strong
+                                                        {% if student_report.percentage < 75 %}
+                                                            class="attendance-low"
+                                                        {% elif student_report.percentage < 85 %}
+                                                            class="attendance-warning"
+                                                        {% endif %}
+                                                    >
                                                         {{ student_report.percentage }}%
                                                     </strong>
                                                 </td>
@@ -330,6 +355,13 @@
 
 
 <style>
+    .attendance-low {
+    color: #dc2626;
+}
+
+.attendance-warning {
+    color: #d97706;
+}
     .report-tabs {
         display: flex;
         gap: 10px;
@@ -420,6 +452,24 @@
     }
 }
 
+.report-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+    .report-actions {
+        width: 100%;
+    }
+
+    .report-actions .button {
+        width: 100%;
+        text-align: center;
+    }
+}
+
 </style>
 
 <script>
@@ -449,6 +499,16 @@
 
         // Preserve the selected tab after submitting its filter.
         const params = new URLSearchParams(window.location.search);
+        const downloadButton = document.getElementById("download-excel-button");
+        const emailButton = document.getElementById("email-report-button");
+
+        if (downloadButton) {
+            downloadButton.href += window.location.search;
+        }
+
+        if (emailButton) {
+            emailButton.href += window.location.search;
+        }
 
         if (
             params.has("classroom_id") ||

@@ -12,6 +12,10 @@
             Dashboard
         </a>
 
+        <a href="{% url 'settings' %}" class="nav-link">
+            Settings
+        </a>
+
         {% if request.user.role == "ADMIN" %}
 
             <span class="nav-section">Administration</span>

@@ -910,3 +910,46 @@ td {
 .timetable-grid thead th {
     border-top: 1px solid #dfe3eb;
 }
+.info-item {
+    min-width: 0;
+}
+
+.info-item strong {
+    display: block;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+/* Settings account form */
+.settings-account-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px 28px;
+    margin: 24px 0;
+}
+
+.settings-account-grid .form-field {
+    min-width: 0;
+    margin: 0;
+}
+
+.settings-account-grid input {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.settings-role {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+@media (max-width: 650px) {
+    .settings-account-grid {
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+}

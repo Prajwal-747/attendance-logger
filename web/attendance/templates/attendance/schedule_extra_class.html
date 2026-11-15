@@ -1,0 +1,93 @@
+
+{% extends "attendance/base.html" %}
+
+{% block title %}Schedule Extra Class | AttendanceLogger{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <h2>Schedule Extra Class</h2>
+    <p class="text-muted">
+        Schedule an additional class without changing your regular timetable.
+    </p>
+</section>
+
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Class Details</h3>
+            <p class="text-muted">
+                Choose the classroom, subject, date and starting period.
+            </p>
+        </div>
+    </div>
+
+    <form method="post">
+        {% csrf_token %}
+
+        <div class="form-group">
+            <label for="classroom">Classroom</label>
+            <select id="classroom" name="classroom" required>
+                <option value="">Select classroom</option>
+                {% for classroom in classrooms %}
+                    <option value="{{ classroom.id }}"
+                        {% if form_data.classroom == classroom.id|stringformat:"s" %}selected{% endif %}>
+                        {{ classroom.name }} — {{ classroom.get_department_display }}, Semester {{ classroom.semester }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="subject">Subject</label>
+            <select id="subject" name="subject" required>
+                <option value="">Select subject</option>
+                {% for subject in subjects %}
+                    <option value="{{ subject.id }}"
+                        {% if form_data.subject == subject.id|stringformat:"s" %}selected{% endif %}>
+                        {{ subject.name }}{% if subject.is_lab %} (Lab){% endif %}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="class_date">Date</label>
+            <input
+                type="date"
+                id="class_date"
+                name="class_date"
+                value="{{ form_data.class_date|default:'' }}"
+                required
+            >
+        </div>
+
+        <div class="form-group">
+            <label for="period">Starting Period</label>
+            <select id="period" name="period" required>
+                <option value="">Select period</option>
+                {% for period in periods %}
+                    <option value="{{ period }}"
+                        {% if form_data.period == period|stringformat:"s" %}selected{% endif %}>
+                        Period {{ period }}
+                    </option>
+                {% endfor %}
+            </select>
+            <p class="text-muted">
+                Labs occupy two consecutive periods and can only start in periods 1, 3 or 5.
+            </p>
+        </div>
+
+        <div class="action-group">
+            <button type="submit" class="button button-primary">
+                Schedule Extra Class
+            </button>
+
+            <a href="{% url 'teacher_timetable' %}" class="button button-secondary">
+                Cancel
+            </a>
+        </div>
+    </form>
+</section>
+
+{% endblock %}

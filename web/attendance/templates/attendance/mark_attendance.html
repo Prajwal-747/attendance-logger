@@ -17,45 +17,75 @@
 <section class="panel">
     <div class="section-heading">
         <div>
-            <h3>{{ timetable_entry.assignment.subject.name }}</h3>
+            <h3>
+                {% if is_extra_class %}
+                    {{ extra_class.subject.name }}
+                    <span class="count-badge">Extra Class</span>
+                {% else %}
+                    {{ timetable_entry.assignment.subject.name }}
+                {% endif %}
+            </h3>
             <p class="text-muted">
                 Teacher:
-                {{ timetable_entry.assignment.teacher.get_full_name|default:timetable_entry.assignment.teacher.username }}
+                {% if is_extra_class %}
+                    {{ extra_class.teacher.get_full_name|default:extra_class.teacher.username }}
+                {% else %}
+                    {{ timetable_entry.assignment.teacher.get_full_name|default:timetable_entry.assignment.teacher.username }}
+                {% endif %}
             </p>
         </div>
 
         <span class="count-badge">
-            {{ timetable_entry.get_weekday_display }} ·
-            Period {{ timetable_entry.period }}
-            {% if timetable_entry.assignment.subject.is_lab %}
-                – {{ timetable_entry.period|add:"1" }}
-                · 2-hour Lab
+            {% if is_extra_class %}
+                {{ extra_class.class_date|date:"l" }} ·
+                Period {{ extra_class.period }}
+                {% if extra_class.subject.is_lab %}
+                    – {{ extra_class.period|add:"1" }}
+                    · 2-hour Lab
+                {% else %}
+                    · 1-hour Lecture
+                {% endif %}
             {% else %}
-                · 1-hour Lecture
+                {{ timetable_entry.get_weekday_display }} ·
+                Period {{ timetable_entry.period }}
+                {% if timetable_entry.assignment.subject.is_lab %}
+                    – {{ timetable_entry.period|add:"1" }}
+                    · 2-hour Lab
+                {% else %}
+                    · 1-hour Lecture
+                {% endif %}
             {% endif %}
         </span>
     </div>
 </section>
 
 <section class="panel">
-    <h3>Select Class Date</h3>
+    {% if is_extra_class %}
+        <h3>Class Date</h3>
+        <p class="text-muted">
+            This extra class is scheduled for
+            <strong>{{ extra_class.class_date|date:"d M Y" }}</strong>.
+        </p>
+    {% else %}
+        <h3>Select Class Date</h3>
 
-    <form method="get" class="form-inline">
-        <div class="form-field">
-            <label for="date">Class Date</label>
-            <input
-                type="date"
-                name="date"
-                id="date"
-                value="{{ selected_date|date:'Y-m-d' }}"
-                required
-            >
-        </div>
+        <form method="get" class="form-inline">
+            <div class="form-field">
+                <label for="date">Class Date</label>
+                <input
+                    type="date"
+                    name="date"
+                    id="date"
+                    value="{{ selected_date|date:'Y-m-d' }}"
+                    required
+                >
+            </div>
 
-        <button type="submit" class="button button-primary">
-            Load Attendance
-        </button>
-    </form>
+            <button type="submit" class="button button-primary">
+                Load Attendance
+            </button>
+        </form>
+    {% endif %}
 </section>
 
 <section class="panel">
@@ -65,9 +95,180 @@
             <p class="text-muted">
                 {% if is_locked %}
                     Saved attendance records (read-only).
+                
                 {% else %}
-                    Select Present or Absent for every student.
+
+                    {% if session %}
+                        <div class="message message-info">
+                            Attendance has already been submitted for this date.
+                            You can update it below.
+                        </div>
+                    {% endif %}
+
+                    {% if request.user.role == "TEACHER" and request.user.attendance_mode == "ABSENT_ROLL" %}
+
+                        <div class="message message-info">
+                            Enter the roll numbers of absent students only.
+                            All other students will automatically be marked present.
+                        </div>
+
+                        <div class="attendance-summary">
+                            <div class="summary-item">
+                                <span>Total Students</span>
+                                <strong>{{ attendance_list|length }}</strong>
+                            </div>
+
+                            <div class="summary-item present-summary">
+                                <span>Present</span>
+                                <strong id="present-count">{{ attendance_list|length }}</strong>
+                            </div>
+
+                            <div class="summary-item absent-summary">
+                                <span>Absent</span>
+                                <strong id="absent-count">0</strong>
+                            </div>
+                        </div>
+
+                        <form
+                            method="post"
+                            id="attendance-form"
+                            data-total="{{ attendance_list|length }}"
+                            data-mode="absent-roll"
+                        >
+                            {% csrf_token %}
+
+                            <input
+                                type="hidden"
+                                name="class_date"
+                                value="{{ selected_date|date:'Y-m-d' }}"
+                            >
+
+                            <div class="form-field">
+                                <label for="absent_roll_numbers">
+                                    Absent Roll Numbers
+                                </label>
+
+                                <textarea
+                                    name="absent_roll_numbers"
+                                    id="absent_roll_numbers"
+                                    rows="4"
+                                    placeholder="Example: 101, 105, 112"
+                                >{% for item in attendance_list %}{% if item.status == "ABSENT" %}{{ item.student.roll_no }} {% endif %}{% endfor %}</textarea>
+
+                                <small class="text-muted">
+                                    Separate roll numbers using spaces, commas or new lines.
+                                </small>
+                            </div>
+
+                            <div id="roll-validation" class="message message-info">
+                                All students are currently marked present.
+                            </div>
+
+                            <div class="attendance-submit">
+                                <button
+                                    type="submit"
+                                    class="button button-primary"
+                                    id="attendance-submit-button"
+                                >
+                                    Submit Attendance
+                                </button>
+                            </div>
+
+                            <div id="valid-roll-numbers" hidden>
+                                {% for item in attendance_list %}
+                                    <span data-roll="{{ item.student.roll_no }}"></span>
+                                {% endfor %}
+                            </div>
+                        </form>
+
+                    {% else %}
+
+                        <div class="attendance-summary">
+                            <div class="summary-item">
+                                <span>Total Students</span>
+                                <strong>{{ attendance_list|length }}</strong>
+                            </div>
+
+                            <div class="summary-item present-summary">
+                                <span>Present</span>
+                                <strong id="present-count">0</strong>
+                            </div>
+
+                            <div class="summary-item absent-summary">
+                                <span>Absent</span>
+                                <strong id="absent-count">0</strong>
+                            </div>
+
+                            <div class="summary-item">
+                                <span>Not Marked</span>
+                                <strong id="unmarked-count">
+                                    {{ attendance_list|length }}
+                                </strong>
+                            </div>
+                        </div>
+
+                        <form
+                            method="post"
+                            id="attendance-form"
+                            data-total="{{ attendance_list|length }}"
+                            data-mode="individual"
+                        >
+                            {% csrf_token %}
+
+                            <input
+                                type="hidden"
+                                name="class_date"
+                                value="{{ selected_date|date:'Y-m-d' }}"
+                            >
+
+                            <div class="attendance-list">
+                                {% for item in attendance_list %}
+                                    <div class="attendance-card">
+                                        <div class="student-identity">
+                                            <span class="roll-badge">
+                                                {{ item.student.roll_no }}
+                                            </span>
+
+                                            <strong>{{ item.student.name }}</strong>
+                                        </div>
+
+                                        <div class="attendance-options">
+                                            <label class="attendance-option present-option">
+                                                <input
+                                                    type="radio"
+                                                    name="status_{{ item.student.id }}"
+                                                    value="PRESENT"
+                                                    {% if item.status == "PRESENT" %}checked{% endif %}
+                                                    required
+                                                >
+                                                Present
+                                            </label>
+
+                                            <label class="attendance-option absent-option">
+                                                <input
+                                                    type="radio"
+                                                    name="status_{{ item.student.id }}"
+                                                    value="ABSENT"
+                                                    {% if item.status == "ABSENT" %}checked{% endif %}
+                                                >
+                                                Absent
+                                            </label>
+                                        </div>
+                                    </div>
+                                {% endfor %}
+                            </div>
+
+                            <div class="attendance-submit">
+                                <button type="submit" class="button button-primary">
+                                    Submit Attendance
+                                </button>
+                            </div>
+                        </form>
+
+                    {% endif %}
+
                 {% endif %}
+
             </p>
         </div>
     </div>
@@ -211,29 +412,108 @@
 </section>
 
 <script>
+    
     const attendanceForm = document.getElementById("attendance-form");
 
     if (attendanceForm) {
-        function updateSummary() {
-            const present = attendanceForm.querySelectorAll(
-                'input[value="PRESENT"]:checked'
-            ).length;
+        const total = Number(attendanceForm.dataset.total);
+        const mode = attendanceForm.dataset.mode;
 
-            const absent = attendanceForm.querySelectorAll(
-                'input[value="ABSENT"]:checked'
-            ).length;
+        if (mode === "absent-roll") {
+            const input = document.getElementById("absent_roll_numbers");
+            const validation = document.getElementById("roll-validation");
+            const submitButton = document.getElementById(
+                "attendance-submit-button"
+            );
 
-            const total = Number(attendanceForm.dataset.total);
+            const validRollNumbers = new Set(
+                Array.from(
+                    document.querySelectorAll("#valid-roll-numbers span")
+                ).map(element => element.dataset.roll.trim().toLowerCase())
+            );
 
-            document.getElementById("present-count").textContent = present;
-            document.getElementById("absent-count").textContent = absent;
-            document.getElementById("unmarked-count").textContent =
-                total - present - absent;
+            function updateAbsentSummary() {
+                const entered = input.value
+                    .split(/[\s,;]+/)
+                    .map(roll => roll.trim())
+                    .filter(Boolean);
+
+                const seen = new Set();
+                const duplicates = [];
+                const invalid = [];
+                const validAbsent = new Set();
+
+                entered.forEach(roll => {
+                    const normalized = roll.toLowerCase();
+
+                    if (seen.has(normalized)) {
+                        duplicates.push(roll);
+                    } else {
+                        seen.add(normalized);
+
+                        if (validRollNumbers.has(normalized)) {
+                            validAbsent.add(normalized);
+                        } else {
+                            invalid.push(roll);
+                        }
+                    }
+                });
+
+                const absent = validAbsent.size;
+                const present = total - absent;
+
+                document.getElementById("present-count").textContent = present;
+                document.getElementById("absent-count").textContent = absent;
+
+                const errors = [];
+
+                if (invalid.length) {
+                    errors.push("Invalid roll numbers: " + invalid.join(", "));
+                }
+
+                if (duplicates.length) {
+                    errors.push("Duplicate roll numbers: " + duplicates.join(", "));
+                }
+
+                if (errors.length) {
+                    validation.textContent = errors.join(". ");
+                    validation.className = "message message-error";
+                    submitButton.disabled = true;
+                } else {
+                    validation.textContent =
+                        absent === 0
+                            ? "All students will be marked present."
+                            : absent + " absent and " + present + " present. Ready to submit.";
+
+                    validation.className = "message message-info";
+                    submitButton.disabled = false;
+                }
+            }
+
+            input.addEventListener("input", updateAbsentSummary);
+            updateAbsentSummary();
+
+        } else {
+            function updateSummary() {
+                const present = attendanceForm.querySelectorAll(
+                    'input[value="PRESENT"]:checked'
+                ).length;
+
+                const absent = attendanceForm.querySelectorAll(
+                    'input[value="ABSENT"]:checked'
+                ).length;
+
+                document.getElementById("present-count").textContent = present;
+                document.getElementById("absent-count").textContent = absent;
+                document.getElementById("unmarked-count").textContent =
+                    total - present - absent;
+            }
+
+            attendanceForm.addEventListener("change", updateSummary);
+            updateSummary();
         }
-
-        attendanceForm.addEventListener("change", updateSummary);
-        updateSummary();
     }
+
 </script>
 
 {% endblock %}

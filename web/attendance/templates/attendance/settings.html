@@ -1,0 +1,181 @@
+
+{% extends "attendance/base.html" %}
+
+{% block title %}Settings | AttendanceLogger{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <h2>Settings</h2>
+        <p class="text-muted">
+            Manage your account and application preferences.
+        </p>
+    </div>
+</section>
+
+
+<!-- Account Information -->
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Account Information</h3>
+            <p class="text-muted">
+                Your registered account details.
+            </p>
+        </div>
+    </div>
+
+    {% if request.user.role == "ADMIN" %}
+
+        <form method="post" class="settings-form">
+            {% csrf_token %}
+
+            <div class="settings-account-grid">
+    <div class="form-field">
+        <label for="first_name">First Name</label>
+        <input
+            type="text"
+            name="first_name"
+            id="first_name"
+            value="{{ account_user.first_name }}"
+            placeholder="Enter first name"
+            required
+        >
+    </div>
+
+    <div class="form-field">
+        <label for="last_name">Last Name</label>
+        <input
+            type="text"
+            name="last_name"
+            id="last_name"
+            value="{{ account_user.last_name }}"
+            placeholder="Enter last name"
+        >
+    </div>
+
+    <div class="form-field">
+        <label for="email">Email Address</label>
+        <input
+            type="email"
+            name="email"
+            id="email"
+            value="{{ account_user.email }}"
+            required
+        >
+    </div>
+
+    <div class="info-item settings-role">
+        <span class="info-label">Account Role</span>
+        <strong>{{ account_user.get_role_display }}</strong>
+    </div>
+</div>
+
+            <button type="submit" class="button button-primary">
+                Save Changes
+            </button>
+        </form>
+
+    {% else %}
+
+        <div class="info-grid">
+            <div class="info-item">
+                <span class="info-label">First Name</span>
+                <strong>{{ account_user.first_name|default:"Not provided" }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Last Name</span>
+                <strong>{{ account_user.last_name|default:"Not provided" }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Email</span>
+                <strong>{{ account_user.email }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Role</span>
+                <strong>{{ account_user.get_role_display }}</strong>
+            </div>
+        </div>
+
+        <p class="text-muted">
+            Account details can only be changed by the college administrator.
+        </p>
+
+    {% endif %}
+</section>
+
+
+{% if request.user.role == "TEACHER" %}
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Attendance Preferences</h3>
+            <p class="text-muted">
+                Choose how you prefer to take attendance.
+            </p>
+        </div>
+    </div>
+
+    <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="form_type" value="attendance_preferences">
+
+        <div class="form-field">
+            <label for="attendance_mode">Default Attendance Method</label>
+
+            <select name="attendance_mode" id="attendance_mode" required>
+                {% for value, label in attendance_modes %}
+                    <option value="{{ value }}"
+                        {% if request.user.attendance_mode == value %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <button type="submit" class="button button-primary">
+            Save Preferences
+        </button>
+    </form>
+</section>
+{% endif %}
+
+<!-- Security -->
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Security</h3>
+            <p class="text-muted">
+                Manage your account password and security.
+            </p>
+        </div>
+    </div>
+
+    <p class="text-muted">
+        Password management will be available here soon.
+    </p>
+</section>
+
+<!-- College Settings -->
+{% if request.user.role == "ADMIN" %}
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>College Settings</h3>
+            <p class="text-muted">
+                Manage college-wide application settings.
+            </p>
+        </div>
+    </div>
+
+    <p class="text-muted">
+        College configuration options will be added here.
+    </p>
+</section>
+{% endif %}
+
+{% endblock %}
