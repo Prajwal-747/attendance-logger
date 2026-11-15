@@ -1,4 +1,16 @@
 asgiref==3.13.0
+ast_serialize==0.13.1
 Django==6.1.2
+django-stubs==6.1.2
+django-stubs-ext==6.1.2
+et_xmlfile==2.0.0
+isort==9.0.2
+librt==0.16.0
+mypy_extensions==1.1.0
+openpyxl==3.1.5
+pathspec==1.1.1
+python-dotenv==1.2.4
 sqlparse==0.6.0
-openpyxl
+types-openpyxl==3.1.5.20261017
+types-PyYAML==6.0.12.20261030
+typing_extensions==4.16.0
