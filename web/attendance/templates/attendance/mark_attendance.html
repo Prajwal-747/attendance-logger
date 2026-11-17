@@ -163,6 +163,8 @@
                             <div id="roll-validation" class="message message-info">
                                 All students are currently marked present.
                             </div>
+                            <h3>Live Attendance Preview</h3>
+                            <div id="attendance-preview" class="attendance-list" aria-live="polite"></div>
 
                             <div class="attendance-submit">
                                 <button
@@ -176,7 +178,10 @@
 
                             <div id="valid-roll-numbers" hidden>
                                 {% for item in attendance_list %}
-                                    <span data-roll="{{ item.student.roll_no }}"></span>
+                                    <span
+                                        data-roll="{{ item.student.roll_no }}"
+                                        data-name="{{ item.student.name }}"
+                                    ></span>
                                 {% endfor %}
                             </div>
                         </form>
@@ -308,99 +313,7 @@
                     </div>
                 {% endfor %}
             </div>
-
-        {% else %}
-
-            {% if session %}
-                <div class="message message-info">
-                    Attendance has already been submitted for this date.
-                    You can update it below.
-                </div>
             {% endif %}
-
-            <div class="attendance-summary">
-                <div class="summary-item">
-                    <span>Total Students</span>
-                    <strong>{{ attendance_list|length }}</strong>
-                </div>
-
-                <div class="summary-item present-summary">
-                    <span>Present</span>
-                    <strong id="present-count">0</strong>
-                </div>
-
-                <div class="summary-item absent-summary">
-                    <span>Absent</span>
-                    <strong id="absent-count">0</strong>
-                </div>
-
-                <div class="summary-item">
-                    <span>Not Marked</span>
-                    <strong id="unmarked-count">
-                        {{ attendance_list|length }}
-                    </strong>
-                </div>
-            </div>
-
-            <form
-                method="post"
-                id="attendance-form"
-                data-total="{{ attendance_list|length }}"
-            >
-                {% csrf_token %}
-
-                <input
-                    type="hidden"
-                    name="class_date"
-                    value="{{ selected_date|date:'Y-m-d' }}"
-                >
-
-                <div class="attendance-list">
-                    {% for item in attendance_list %}
-                        <div class="attendance-card">
-                            <div class="student-identity">
-                                <span class="roll-badge">
-                                    {{ item.student.roll_no }}
-                                </span>
-
-                                <strong>{{ item.student.name }}</strong>
-                            </div>
-
-                            <div class="attendance-options">
-                                <label class="attendance-option present-option">
-                                    <input
-                                        type="radio"
-                                        name="status_{{ item.student.id }}"
-                                        value="PRESENT"
-                                        {% if item.status == "PRESENT" %}checked{% endif %}
-                                        required
-                                    >
-                                    Present
-                                </label>
-
-                                <label class="attendance-option absent-option">
-                                    <input
-                                        type="radio"
-                                        name="status_{{ item.student.id }}"
-                                        value="ABSENT"
-                                        {% if item.status == "ABSENT" %}checked{% endif %}
-                                    >
-                                    Absent
-                                </label>
-                            </div>
-                        </div>
-                    {% endfor %}
-                </div>
-
-                <div class="attendance-submit">
-                    <button type="submit" class="button button-primary">
-                        Submit Attendance
-                    </button>
-                </div>
-            </form>
-
-        {% endif %}
-
     {% else %}
         <div class="empty-state">
             <h3>No students found</h3>
@@ -426,11 +339,19 @@
                 "attendance-submit-button"
             );
 
+            const studentData = Array.from(
+                document.querySelectorAll("#valid-roll-numbers span")
+            ).map(element => ({
+                roll: element.dataset.roll.trim(),
+                normalizedRoll: element.dataset.roll.trim().toLowerCase(),
+                name: element.dataset.name
+            }));
+
             const validRollNumbers = new Set(
-                Array.from(
-                    document.querySelectorAll("#valid-roll-numbers span")
-                ).map(element => element.dataset.roll.trim().toLowerCase())
+                studentData.map(student => student.normalizedRoll)
             );
+
+            const preview = document.getElementById("attendance-preview");
 
             function updateAbsentSummary() {
                 const entered = input.value
@@ -464,6 +385,42 @@
 
                 document.getElementById("present-count").textContent = present;
                 document.getElementById("absent-count").textContent = absent;
+                // Update read-only attendance preview.
+preview.replaceChildren();
+
+studentData.forEach(student => {
+    const isAbsent = validAbsent.has(student.normalizedRoll);
+
+    const card = document.createElement("div");
+    card.className = "attendance-card";
+
+    const identity = document.createElement("div");
+    identity.className = "student-identity";
+
+    const roll = document.createElement("span");
+    roll.className = "roll-badge";
+    roll.textContent = student.roll;
+
+    const name = document.createElement("strong");
+    name.textContent = student.name;
+
+    identity.append(roll, name);
+
+    const options = document.createElement("div");
+    options.className = "attendance-options";
+
+    const status = document.createElement("span");
+    status.className = isAbsent
+        ? "attendance-option absent-option"
+        : "attendance-option present-option";
+
+    status.textContent = isAbsent ? "Absent" : "Present";
+
+    options.appendChild(status);
+    card.append(identity, options);
+
+    preview.appendChild(card);
+});
 
                 const errors = [];
 

@@ -107,40 +107,66 @@
 
                             
                             <td>
-                                <div class="table-actions">
-                                    {% if item.show_mark %}
-                                        {% if item.is_extra_class %}
-                                            <a href="{% url 'extra_class_attendance' item.extra_class.id %}">
-                                                Mark Attendance
-                                            </a>
-                                        {% else %}
-                                            <a href="{% url 'mark_attendance' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
-                                                Mark Attendance
-                                            </a>
-                                        {% endif %}
-                                    {% endif %}
+    <div class="table-actions">
 
-                                    {% if item.show_report %}
-                                        <a href="{% url 'daily_report' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
-                                            View Report
-                                        </a>
-                                    {% endif %}
+        {# Actions that stay visible outside the menu #}
+        {% if item.show_mark %}
+            {% if item.is_extra_class %}
+                <a href="{% url 'extra_class_attendance' item.extra_class.id %}">
+                    Mark Attendance
+                </a>
+            {% else %}
+                <a href="{% url 'mark_attendance' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
+                    Mark Attendance
+                </a>
+            {% endif %}
+        {% endif %}
 
-                                    {% if not item.is_extra_class and item.status == "upcoming" and not item.is_cancelled %}
-                                        <form method="post"
-                                            action="{% url 'cancel_class' item.entry.id %}"
-                                            onsubmit="return confirm('Cancel this class?');">
-                                            {% csrf_token %}
-                                            <input type="hidden"
-                                                name="class_date"
-                                                value="{{ item.class_date|date:'Y-m-d' }}">
-                                            <button type="submit" class="button button-danger">
-                                                Cancel Class
-                                            </button>
-                                        </form>
-                                    {% endif %}
-                                </div>
-                            </td>
+        {% if item.show_report %}
+            <a href="{% url 'daily_report' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
+                View Report
+            </a>
+        {% endif %}
+
+        {# Three-dot menu for secondary actions #}
+        {% if item.show_cancel or item.show_edit %}
+            <details class="timetable-actions-menu">
+                <summary title="More actions">⋮</summary>
+
+                <div class="timetable-actions-dropdown">
+
+                    {% if item.show_edit %}
+                        {% if item.is_extra_class %}
+                            <a href="{% url 'extra_class_attendance' item.extra_class.id %}">
+                                Edit Attendance
+                            </a>
+                        {% else %}
+                            <a href="{% url 'mark_attendance' item.entry.id %}?date={{ item.class_date|date:'Y-m-d' }}">
+                                Edit Attendance
+                            </a>
+                        {% endif %}
+                    {% endif %}
+
+                    {% if item.show_cancel and not item.is_extra_class %}
+                        <form method="post"
+                            action="{% url 'cancel_class' item.entry.id %}"
+                            onsubmit="return confirm('Cancel this class?');">
+                            {% csrf_token %}
+                            <input type="hidden"
+                                name="class_date"
+                                value="{{ item.class_date|date:'Y-m-d' }}">
+                            <button type="submit" class="button button-danger">
+                                Cancel Class
+                            </button>
+                        </form>
+                    {% endif %}
+
+                </div>
+            </details>
+        {% endif %}
+
+    </div>
+</td>
 
                         </tr>
                     {% endfor %}

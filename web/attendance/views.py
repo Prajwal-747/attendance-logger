@@ -851,6 +851,11 @@ def teacher_timetable(request):
                 "cancelled" if is_cancelled else get_class_status(entry, class_date)
             )
 
+            has_session = AttendanceSession.objects.filter(
+                timetable_entry=entry,
+                class_date=class_date,
+            ).exists()
+
             if now < start_datetime:
                 display_status = "upcoming"
             elif now <= end_datetime:
@@ -868,11 +873,13 @@ def teacher_timetable(request):
                     "status": status,
                     "is_current": start_datetime <= now <= end_datetime,
                     "show_mark": (
-                        not is_cancelled
-                        and status == "editable"
-                        and now >= start_datetime
+                        not is_cancelled and not has_session and status == "editable"
                     ),
-                    "show_report": not is_cancelled and now >= end_datetime,
+                    "show_report": (
+                        not is_cancelled and has_session and now >= end_datetime
+                    ),
+                    "show_edit": has_session and status == "editable",
+                    "show_cancel": not is_cancelled and not has_session,
                     "is_next": False,
                     "display_status": display_status,
                     "is_cancelled": is_cancelled,
@@ -882,6 +889,9 @@ def teacher_timetable(request):
             # Add extra classes scheduled by this teacher.
     for extra_class in extra_classes:
         start_datetime, end_datetime = get_extra_class_datetimes(extra_class)
+        has_session = AttendanceSession.objects.filter(
+            extra_class=extra_class,
+        ).exists()
 
         if now < start_datetime:
             status = "upcoming"
@@ -908,8 +918,10 @@ def teacher_timetable(request):
                 "end_time": end_datetime.strftime("%H:%M"),
                 "status": status,
                 "is_current": start_datetime <= now <= end_datetime,
-                "show_mark": status != "upcoming",
+                "show_mark": not has_session and status == "editable",
                 "show_report": False,
+                "show_edit": has_session and status == "editable",
+                "show_cancel": False,
                 "is_next": False,
                 "display_status": display_status,
                 "is_cancelled": False,
