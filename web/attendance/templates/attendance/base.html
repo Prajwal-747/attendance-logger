@@ -15,9 +15,15 @@
 
         {% include "attendance/includes/sidebar.html" %}
 
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
         <div class="main-area">
 
             <header class="topbar">
+                <button type="button" class="sidebar-toggle" id="sidebarToggle"
+        aria-label="Open navigation" aria-expanded="false">
+    ☰
+</button>
                 <div>
                     <h1>AttendanceLogger</h1>
                     <p>Attendance management system</p>
@@ -48,5 +54,65 @@
 
         </div>
     </div>
+<script>
+    // Mobile sidebar
+    const sidebar = document.querySelector(".sidebar");
+    const sidebarToggle = document.getElementById("sidebarToggle");
+    const sidebarBackdrop = document.getElementById("sidebarBackdrop");
+
+    function closeSidebar() {
+        sidebar.classList.remove("sidebar-open");
+        sidebarBackdrop.classList.remove("active");
+        sidebarToggle.setAttribute("aria-expanded", "false");
+    }
+
+    sidebarToggle.addEventListener("click", () => {
+        const isOpen = sidebar.classList.toggle("sidebar-open");
+        sidebarBackdrop.classList.toggle("active", isOpen);
+        sidebarToggle.setAttribute("aria-expanded", String(isOpen));
+    });
+
+    sidebarBackdrop.addEventListener("click", closeSidebar);
+
+    sidebar.querySelectorAll("a").forEach(link => {
+        link.addEventListener("click", closeSidebar);
+    });
+
+    // Timetable action menus
+    const actionMenus = document.querySelectorAll(".timetable-actions-menu");
+
+    actionMenus.forEach(menu => {
+        menu.addEventListener("toggle", () => {
+            if (menu.open) {
+                actionMenus.forEach(otherMenu => {
+                    if (otherMenu !== menu) {
+                        otherMenu.open = false;
+                    }
+                });
+            }
+        });
+
+        menu.querySelectorAll("a, button").forEach(action => {
+            action.addEventListener("click", () => {
+                menu.open = false;
+            });
+        });
+    });
+
+    document.addEventListener("click", event => {
+        actionMenus.forEach(menu => {
+            if (!menu.contains(event.target)) {
+                menu.open = false;
+            }
+        });
+    });
+
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            closeSidebar();
+            actionMenus.forEach(menu => menu.open = false);
+        }
+    });
+</script>
 </body>
 </html>
