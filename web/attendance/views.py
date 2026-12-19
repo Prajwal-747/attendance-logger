@@ -18,6 +18,7 @@ from openpyxl import Workbook
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from .forms import StudentSignupForm
 from .models import (
     AcademicCalendarDay,
     Attendance,
@@ -463,6 +464,29 @@ def generate_classroom_excel(
 
 @login_required
 def dashboard(request):
+    if request.user.role == User.Role.STUDENT:
+        student = (
+            Student.objects.filter(user=request.user)
+            .select_related("classroom")
+            .first()
+        )
+
+        if not student:
+            return render(
+                request,
+                "attendance/student_pending.html",
+                {"registration_status": "UNLINKED"},
+            )
+
+        if student.registration_status != Student.RegistrationStatus.APPROVED:
+            return render(
+                request,
+                "attendance/student_pending.html",
+                {"registration_status": student.registration_status},
+            )
+
+        return redirect("student_portal")
+
     classrooms = get_accessible_classrooms(request.user)
 
     return render(
@@ -472,6 +496,202 @@ def dashboard(request):
             "classrooms": classrooms,
             "user_role": request.user.role,
         },
+    )
+
+
+def student_signup(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+
+    if request.method == "POST":
+        form = StudentSignupForm(request.POST)
+
+        if form.is_valid():
+            classroom = form.cleaned_data["classroom"]
+            roll_no = form.cleaned_data["roll_no"]
+
+            with transaction.atomic():
+                user = form.save()
+
+                student = Student.objects.select_for_update().get(
+                    classroom=classroom,
+                    roll_no=roll_no,
+                )
+
+                student.user = user
+                student.registration_status = Student.RegistrationStatus.PENDING
+                student.save(update_fields=["user", "registration_status"])
+
+            messages.success(
+                request,
+                "Account created. Your student registration is awaiting staff approval.",
+            )
+            return redirect("login")
+    else:
+        form = StudentSignupForm()
+
+    return render(
+        request,
+        "attendance/student_signup.html",
+        {"form": form},
+    )
+
+
+@login_required
+def student_portal(request):
+    if request.user.role != User.Role.STUDENT:
+        return redirect("dashboard")
+
+    student = (
+        Student.objects.filter(
+            user=request.user,
+        )
+        .select_related("classroom")
+        .first()
+    )
+
+    if not student:
+        return render(
+            request,
+            "attendance/student_pending.html",
+            {"registration_status": "UNLINKED"},
+        )
+
+    if student.registration_status != Student.RegistrationStatus.APPROVED:
+        return render(
+            request,
+            "attendance/student_pending.html",
+            {"registration_status": student.registration_status},
+        )
+
+    attendance_stats = student.attendance_records.aggregate(
+        total=Count("id"),
+        present=Count("id", filter=Q(status=Attendance.Status.PRESENT)),
+        absent=Count("id", filter=Q(status=Attendance.Status.ABSENT)),
+    )
+
+    subject_records = student.attendance_records.select_related(
+        "session__timetable_entry__assignment__subject",
+        "session__extra_class__subject",
+    )
+
+    subject_totals = {}
+
+    for record in subject_records:
+        if record.session.timetable_entry_id:
+            subject_name = record.session.timetable_entry.assignment.subject.name
+        else:
+            subject_name = record.session.extra_class.subject.name
+
+        if subject_name not in subject_totals:
+            subject_totals[subject_name] = {
+                "name": subject_name,
+                "total": 0,
+                "present": 0,
+                "absent": 0,
+            }
+
+        subject_totals[subject_name]["total"] += 1
+
+        if record.status == Attendance.Status.PRESENT:
+            subject_totals[subject_name]["present"] += 1
+        else:
+            subject_totals[subject_name]["absent"] += 1
+
+    subject_stats = sorted(
+        subject_totals.values(),
+        key=lambda subject: subject["name"],
+    )
+    total = attendance_stats["total"]
+    present = attendance_stats["present"]
+
+    percentage = round((present / total) * 100, 2) if total else 0
+
+    return render(
+        request,
+        "attendance/student_portal.html",
+        {
+            "student": student,
+            "attendance_stats": attendance_stats,
+            "attendance_percentage": percentage,
+            "subject_stats": subject_stats,
+        },
+    )
+
+
+@login_required
+@require_POST
+def review_student_registration(request, student_id, action):
+    if request.user.role not in (User.Role.ADMIN, User.Role.TEACHER):
+        messages.error(request, "You don't have permission to review registrations.")
+        return redirect("dashboard")
+
+    student = get_object_or_404(
+        Student.objects.select_related("classroom", "user"),
+        id=student_id,
+    )
+
+    if not can_manage_classroom(request.user, student.classroom):
+        messages.error(request, "You don't have permission to manage this classroom.")
+        return redirect("student_approvals")
+
+    if (
+        not student.user
+        or student.registration_status != Student.RegistrationStatus.PENDING
+    ):
+        messages.error(request, "This registration is no longer pending.")
+        return redirect("student_approvals")
+
+    if action == "approve":
+        student.registration_status = Student.RegistrationStatus.APPROVED
+        student.save(update_fields=["registration_status"])
+        messages.success(request, f"{student.name} has been approved.")
+
+    elif action == "reject":
+        rejected_user = student.user
+        student_name = student.name
+
+        student.registration_status = Student.RegistrationStatus.UNREGISTERED
+        student.user = None
+        student.save(update_fields=["user", "registration_status"])
+
+        rejected_user.delete()
+
+        messages.success(
+            request,
+            f"{student_name}'s account has been rejected and deleted. They can register again.",
+        )
+
+    else:
+        messages.error(request, "Invalid review action.")
+
+    return redirect("student_approvals")
+
+
+@login_required
+def student_approvals(request):
+    if request.user.role not in (User.Role.ADMIN, User.Role.TEACHER):
+        messages.error(request, "You don't have permission to review registrations.")
+        return redirect("dashboard")
+
+    pending_students = (
+        Student.objects.filter(
+            registration_status=Student.RegistrationStatus.PENDING,
+            user__isnull=False,
+        )
+        .select_related("classroom", "user")
+        .order_by("classroom__name", "roll_no")
+    )
+
+    if request.user.role == User.Role.TEACHER:
+        pending_students = pending_students.filter(
+            classroom__class_teacher=request.user
+        )
+
+    return render(
+        request,
+        "attendance/student_approvals.html",
+        {"pending_students": pending_students},
     )
 
 

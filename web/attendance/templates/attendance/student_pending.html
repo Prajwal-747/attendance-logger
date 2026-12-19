@@ -1,0 +1,48 @@
+
+{% extends "attendance/base.html" %}
+
+{% block title %}Registration Pending | AttendanceLogger{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <h2>Student Registration</h2>
+        <p class="text-muted">
+            Your account has been created successfully.
+        </p>
+    </div>
+</section>
+
+<section class="panel">
+    {% if registration_status == "PENDING" %}
+        <div class="empty-state">
+            <h3>Awaiting Approval</h3>
+            <p>
+                Your student account is linked to a roster entry and is waiting
+                for staff approval.
+            </p>
+            <p class="text-muted">
+                You will be able to access your attendance portal once approved.
+            </p>
+        </div>
+    {% elif registration_status == "UNLINKED" %}
+        <div class="empty-state">
+            <h3>No Student Record Linked</h3>
+            <p>
+                Your account isn't linked to a student roster entry.
+                Please contact your classroom teacher or college administrator.
+            </p>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <h3>Registration Status</h3>
+            <p>
+                Your registration is not yet approved. Please contact your
+                classroom teacher or college administrator.
+            </p>
+        </div>
+    {% endif %}
+</section>
+
+{% endblock %}

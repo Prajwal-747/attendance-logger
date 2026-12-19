@@ -10,6 +10,7 @@ urlpatterns = [
         auth_views.LoginView.as_view(template_name="attendance/login.html"),
         name="login",
     ),
+    path("signup/", views.student_signup, name="student_signup"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("classroom/create/", views.create_classroom, name="create_classroom"),
     path(
@@ -77,6 +78,7 @@ urlpatterns = [
         views.student_report,
         name="student_report",
     ),
+    path("student/portal/", views.student_portal, name="student_portal"),
     path(
         "teacher/<int:teacher_id>/report/",
         views.teacher_report,
@@ -102,5 +104,11 @@ urlpatterns = [
         "extra-class/schedule/",
         views.schedule_extra_class,
         name="schedule_extra_class",
+    ),
+    path("student/approvals/", views.student_approvals, name="student_approvals"),
+    path(
+        "student/approvals/<int:student_id>/<str:action>/",
+        views.review_student_registration,
+        name="review_student_registration",
     ),
 ]

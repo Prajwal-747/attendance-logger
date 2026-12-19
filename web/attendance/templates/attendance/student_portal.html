@@ -1,0 +1,122 @@
+
+{% extends "attendance/base.html" %}
+
+{% block title %}Student Portal | AttendanceLogger{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <h2>Student Portal</h2>
+        <p class="text-muted">
+            Welcome, {{ student.name }}.
+        </p>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>My Academic Profile</h3>
+            <p class="text-muted">
+                Your classroom and student information.
+            </p>
+        </div>
+    </div>
+
+    <div class="card-grid">
+        <article class="classroom-card">
+            <span class="card-label">CLASSROOM</span>
+            <h3>{{ student.classroom.name }}</h3>
+            <p class="text-muted">
+                {{ student.classroom.department }}
+                · Semester {{ student.classroom.semester }}
+            </p>
+        </article>
+
+        <article class="classroom-card">
+            <span class="card-label">ROLL NUMBER</span>
+            <h3>{{ student.roll_no }}</h3>
+            <p class="text-muted">{{ student.name }}</p>
+        </article>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Attendance Overview</h3>
+            <p class="text-muted">
+                Your attendance summary across all recorded classes.
+            </p>
+        </div>
+    </div>
+
+    <div class="card-grid">
+        <article class="classroom-card">
+            <span class="card-label">TOTAL CLASSES</span>
+            <h3>{{ attendance_stats.total }}</h3>
+        </article>
+
+        <article class="classroom-card">
+            <span class="card-label">PRESENT</span>
+            <h3>{{ attendance_stats.present }}</h3>
+        </article>
+
+        <article class="classroom-card">
+            <span class="card-label">ABSENT</span>
+            <h3>{{ attendance_stats.absent }}</h3>
+        </article>
+
+        <article class="classroom-card">
+            <span class="card-label">ATTENDANCE</span>
+            <h3>{{ attendance_percentage }}%</h3>
+        </article>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="section-heading">
+        <div>
+            <h3>Subject-wise Attendance</h3>
+            <p class="text-muted">
+                Track your attendance for each subject individually.
+            </p>
+        </div>
+    </div>
+
+    {% if subject_stats %}
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Subject</th>
+                        <th>Total Classes</th>
+                        <th>Present</th>
+                        <th>Absent</th>
+                        <th>Attendance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for subject in subject_stats %}
+                    <tr>
+                        <td>{{ subject.name }}</td>
+                        <td>{{ subject.total }}</td>
+                        <td>{{ subject.present }}</td>
+                        <td>{{ subject.absent }}</td>
+                        <td>
+                            {% widthratio subject.present subject.total 100 %}%
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-muted">
+            No subject attendance records available yet.
+        </p>
+    {% endif %}
+</section>
+
+{% endblock %}

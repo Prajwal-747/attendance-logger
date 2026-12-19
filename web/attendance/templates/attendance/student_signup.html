@@ -1,0 +1,62 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Signup | AttendanceLogger</title>
+    <link rel="stylesheet" href="{% static 'attendance/css/style.css' %}">
+</head>
+
+<body class="login-page">
+
+    <main class="login-container">
+        <div class="login-brand">
+            <div class="login-logo">AL</div>
+            <h1>AttendanceLogger</h1>
+            <p>Attendance management made simple.</p>
+        </div>
+
+        <section class="login-card">
+            <div class="login-heading">
+                <h2>Create Student Account</h2>
+                <p class="text-muted">Register to access your attendance portal.</p>
+            </div>
+
+            {% if form.errors %}
+                <div class="message message-error">
+                    Please correct the errors below.
+                </div>
+            {% endif %}
+
+            <form method="post">
+                {% csrf_token %}
+
+                {% for field in form %}
+                    <div class="form-field">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+
+                        {% if field.errors %}
+                            <div class="message message-error">
+                                {{ field.errors }}
+                            </div>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+
+                <button type="submit" class="button button-primary login-button">
+                    Create Account
+                </button>
+            </form>
+        </section>
+
+        <p class="login-footer">
+            Already have an account?
+            <a href="{% url 'login' %}">Sign In</a>
+        </p>
+    </main>
+
+</body>
+</html>

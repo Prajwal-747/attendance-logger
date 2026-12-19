@@ -11,6 +11,17 @@
         <a href="{% url 'dashboard' %}" class="nav-link">
             Dashboard
         </a>
+        {% if request.user.role == "ADMIN" or request.user.role == "TEACHER" %}
+            <a href="{% url 'student_approvals' %}" class="nav-link">
+                <span>Student Approvals</span>
+            </a>
+        {% endif %}
+
+        {% if request.user.role == "STUDENT" %}
+            <a href="{% url 'student_portal' %}" class="nav-link">
+                My Student Portal
+            </a>
+        {% endif %}
 
         <a href="{% url 'settings' %}" class="nav-link">
             Settings
@@ -26,6 +37,10 @@
 
             <a href="{% url 'dashboard' %}#classrooms" class="nav-link">
                 All Classrooms
+            </a>
+
+            <a href="{% url 'admin:index' %}" class="nav-link">
+                Admin Panel
             </a>
 
         {% elif request.user.role == "TEACHER" %}
