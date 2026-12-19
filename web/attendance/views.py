@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST
 from openpyxl import Workbook
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from .forms import StudentSignupForm
 from .models import (
@@ -2319,6 +2320,394 @@ def teacher_report(request, teacher_id):
             "total_classroom_sessions": total_classroom_sessions,
         },
     )
+
+
+def generate_attendance_register(classroom, subject, sessions, students):
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Attendance Register"
+    worksheet.sheet_view.showGridLines = False
+
+    navy = "1F4E78"
+    white = "FFFFFF"
+    border_color = "808080"
+
+    header_fill = PatternFill(fill_type="solid", fgColor=navy)
+    header_font = Font(
+        name="Arial",
+        bold=True,
+        color=white,
+        size=10,
+    )
+
+    thin_border = Border(
+        left=Side(style="thin", color=border_color),
+        right=Side(style="thin", color=border_color),
+        top=Side(style="thin", color=border_color),
+        bottom=Side(style="thin", color=border_color),
+    )
+
+    # --------------------------------------------------
+    # Title
+    # --------------------------------------------------
+
+    worksheet.merge_cells("A1:D1")
+    worksheet["A1"] = "ATTENDANCE REGISTER"
+    worksheet["A1"].font = Font(
+        name="Arial",
+        size=18,
+        bold=True,
+        color=navy,
+    )
+    worksheet["A1"].alignment = Alignment(horizontal="center")
+
+    worksheet["A2"] = "Classroom:"
+    worksheet["B2"] = classroom.name
+
+    worksheet["A3"] = "Subject:"
+    worksheet["B3"] = subject.name
+
+    worksheet["A4"] = "Total Classes:"
+    worksheet["B4"] = len(sessions)
+
+    # --------------------------------------------------
+    # Header rows
+    # --------------------------------------------------
+
+    header_row = 6
+    number_row_1 = 7
+    date_row_1 = 8
+    number_row_2 = 9
+    date_row_2 = 10
+
+    session_start_col = 4
+    classes_per_row = 25
+    max_sessions = 50
+
+    # Student information headers
+    worksheet.cell(header_row, 1, "Sl No")
+    worksheet.cell(header_row, 2, "USN")
+    worksheet.cell(header_row, 3, "Name")
+
+    for col in range(1, 4):
+        worksheet.merge_cells(
+            start_row=header_row,
+            start_column=col,
+            end_row=date_row_2,
+            end_column=col,
+        )
+
+    # --------------------------------------------------
+    # Class header: 1-25 first row, 26-50 second row
+    # Only 25 physical columns are used
+    # --------------------------------------------------
+
+    for index in range(max_sessions):
+        col = session_start_col + (index % classes_per_row)
+
+        number_row = number_row_1 if index < 25 else number_row_2
+        date_row = date_row_1 if index < 25 else date_row_2
+
+        worksheet.cell(number_row, col, index + 1)
+
+        if index < len(sessions):
+            date_cell = worksheet.cell(
+                date_row,
+                col,
+                sessions[index].class_date,
+            )
+            date_cell.number_format = "dd/mm"
+
+    # --------------------------------------------------
+    # Summary columns immediately after 25 class columns
+    # --------------------------------------------------
+
+    present_col = session_start_col + classes_per_row
+    total_col = present_col + 1
+    percentage_col = total_col + 1
+
+    for col, label in (
+        (present_col, "Present"),
+        (total_col, "Total"),
+        (percentage_col, "Attendance %"),
+    ):
+        worksheet.merge_cells(
+            start_row=number_row_1,
+            start_column=col,
+            end_row=date_row_2,
+            end_column=col,
+        )
+
+        worksheet.cell(number_row_1, col, label)
+
+    # --------------------------------------------------
+    # Load attendance records
+    # --------------------------------------------------
+
+    attendance_map = {}
+
+    for session in sessions:
+        records = Attendance.objects.filter(
+            session=session,
+        ).values_list("student_id", "status")
+
+        attendance_map[session.id] = dict(records)
+
+    # --------------------------------------------------
+    # Student attendance rows
+    # --------------------------------------------------
+
+    student_start_row = 11
+
+    for student_index, student in enumerate(students):
+        row1 = student_start_row + student_index * 2
+        row2 = row1 + 1
+
+        # Merge student information across two rows
+        for col in range(1, 4):
+            worksheet.merge_cells(
+                start_row=row1,
+                start_column=col,
+                end_row=row2,
+                end_column=col,
+            )
+
+        worksheet.cell(row1, 1, student_index + 1)
+        worksheet.cell(row1, 2, student.roll_no)
+        worksheet.cell(row1, 3, student.name)
+
+        for col in range(1, 4):
+            worksheet.cell(row1, col).alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+            )
+
+        present_count = 0
+
+        # --------------------------------------------------
+        # Attendance marks
+        # --------------------------------------------------
+
+        for index, session in enumerate(sessions):
+            if index >= max_sessions:
+                break
+
+            # Reuse same 25 columns on both student rows
+            col = session_start_col + (index % classes_per_row)
+
+            target_row = row1 if index < 25 else row2
+
+            status = attendance_map[session.id].get(
+                student.id,
+                Attendance.Status.ABSENT,
+            )
+
+            mark = "P" if status == Attendance.Status.PRESENT else "A"
+
+            worksheet.cell(
+                target_row,
+                col,
+                value=mark,
+            )
+
+            if mark == "P":
+                present_count += 1
+
+        # --------------------------------------------------
+        # Student totals
+        # --------------------------------------------------
+
+        total_sessions = len(sessions)
+
+        percentage = (
+            round(present_count / total_sessions * 100, 2) if total_sessions else 0
+        )
+
+        for col in (
+            present_col,
+            total_col,
+            percentage_col,
+        ):
+            worksheet.merge_cells(
+                start_row=row1,
+                start_column=col,
+                end_row=row2,
+                end_column=col,
+            )
+
+        worksheet.cell(row1, present_col, present_count)
+        worksheet.cell(row1, total_col, total_sessions)
+        worksheet.cell(row1, percentage_col, percentage)
+
+        worksheet.cell(
+            row1,
+            percentage_col,
+        ).number_format = '0.00"%"'
+
+        # --------------------------------------------------
+        # Student row styling
+        # --------------------------------------------------
+
+        for row in (row1, row2):
+            for cell in worksheet[row]:
+                cell.border = thin_border
+                cell.font = Font(name="Arial", size=10)
+                cell.alignment = Alignment(
+                    horizontal="center",
+                    vertical="center",
+                )
+
+        worksheet.row_dimensions[row1].height = 22
+        worksheet.row_dimensions[row2].height = 22
+
+    # --------------------------------------------------
+    # Header styling
+    # --------------------------------------------------
+
+    for row in range(header_row, date_row_2 + 1):
+        for cell in worksheet[row]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.border = thin_border
+            cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+                wrap_text=True,
+            )
+
+    # --------------------------------------------------
+    # Column widths
+    # --------------------------------------------------
+
+    worksheet.column_dimensions["A"].width = 8
+    worksheet.column_dimensions["B"].width = 16
+    worksheet.column_dimensions["C"].width = 28
+
+    for col in range(
+        session_start_col,
+        percentage_col + 1,
+    ):
+        worksheet.column_dimensions[get_column_letter(col)].width = 10
+
+    worksheet.freeze_panes = "D11"
+
+    # --------------------------------------------------
+    # Print settings - A3 landscape
+    # --------------------------------------------------
+
+    worksheet.page_setup.orientation = "landscape"
+    worksheet.page_setup.paperSize = worksheet.PAPERSIZE_A3
+    worksheet.page_setup.fitToWidth = 1
+    worksheet.page_setup.fitToHeight = 0
+
+    worksheet.sheet_properties.pageSetUpPr.fitToPage = True
+
+    worksheet.page_margins.left = 0.25
+    worksheet.page_margins.right = 0.25
+    worksheet.page_margins.top = 0.5
+    worksheet.page_margins.bottom = 0.5
+
+    worksheet.print_title_rows = "6:10"
+
+    # --------------------------------------------------
+    # Save
+    # --------------------------------------------------
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    return output
+
+
+@login_required
+def download_attendance_register(request, teacher_id):
+    teacher = get_object_or_404(
+        User,
+        id=teacher_id,
+        role=User.Role.TEACHER,
+    )
+
+    if request.user.role == User.Role.ADMIN:
+        assignments = SubjectAssignment.objects.filter(teacher=teacher)
+
+    elif request.user.role == User.Role.TEACHER:
+        if request.user.id == teacher.id:
+            assignments = SubjectAssignment.objects.filter(
+                Q(teacher=teacher) | Q(classroom__class_teacher=request.user)
+            )
+        else:
+            assignments = SubjectAssignment.objects.filter(
+                teacher=teacher,
+                classroom__class_teacher=request.user,
+            )
+
+            if not assignments.exists():
+                messages.error(
+                    request,
+                    "You don't have permission to download this register.",
+                )
+                return redirect("dashboard")
+    else:
+        return redirect("dashboard")
+
+    assignments = assignments.select_related("classroom", "subject")
+
+    classroom_id = request.GET.get("classroom_id", "").strip()
+    subject_id = request.GET.get("subject_id", "").strip()
+
+    if not classroom_id.isdigit() or not subject_id.isdigit():
+        messages.error(request, "Please select a classroom and subject.")
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    assignment = assignments.filter(
+        classroom_id=int(classroom_id),
+        subject_id=int(subject_id),
+    ).first()
+
+    if not assignment:
+        messages.error(
+            request,
+            "You don't have permission to access this classroom and subject.",
+        )
+        return redirect("teacher_report", teacher_id=teacher.id)
+
+    classroom = assignment.classroom
+    subject = assignment.subject
+
+    sessions = AttendanceSession.objects.filter(
+        Q(
+            timetable_entry__assignment__classroom=classroom,
+            timetable_entry__assignment__subject=subject,
+        )
+        | Q(
+            extra_class__classroom=classroom,
+            extra_class__subject=subject,
+        ),
+        class_date__lte=date.today(),
+    ).order_by("class_date", "id")
+
+    students = list(Student.objects.filter(classroom=classroom).order_by("roll_no"))
+
+    excel_file = generate_attendance_register(
+        classroom,
+        subject,
+        list(sessions),
+        students,
+    )
+
+    response = HttpResponse(
+        excel_file.getvalue(),
+        content_type=(
+            "application/vnd.openxmlformats-officedocument." "spreadsheetml.sheet"
+        ),
+    )
+
+    response["Content-Disposition"] = (
+        f'attachment; filename="{classroom.code}_{subject.name}_register.xlsx"'
+    )
+
+    return response
 
 
 @login_required

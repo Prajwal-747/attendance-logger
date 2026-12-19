@@ -261,6 +261,15 @@
                     >
                         ↓ Download Excel
                     </a>
+                    {% if selected_subjects|length == 1 %}
+                        <a
+                            id="download-register-button"
+                            href="{% url 'download_attendance_register' teacher.id %}?classroom_id={{ selected_classroom.id }}&subject_id={{ selected_subjects.0.id }}"
+                            class="button button-secondary"
+                        >
+                            ↓ Download Attendance Register
+                        </a>
+                    {% endif %}
                     <a
                         id="email-report-button"
                         href="{% url 'email_classroom_report' teacher.id %}"

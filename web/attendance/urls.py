@@ -111,4 +111,9 @@ urlpatterns = [
         views.review_student_registration,
         name="review_student_registration",
     ),
+    path(
+        "teacher/<int:teacher_id>/report/download-register/",
+        views.download_attendance_register,
+        name="download_attendance_register",
+    ),
 ]
